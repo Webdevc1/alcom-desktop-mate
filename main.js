@@ -42,6 +42,8 @@ const DEFAULTS = {
   ttsVoice: 'bm_george',
   voiceEffect: 'abyss',     // none | deep | abyss
   voiceSpeed: 1.0,
+  liveLines: true,          // Alcom writes his own lines with Ollama
+  speakMusings: true,
   nagMinutes: 90,           // nag if no dive started for this long
   activeHours: [9, 23],     // nags only between these hours
   diveMinutes: 45,
@@ -432,7 +434,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed'];
+  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -442,6 +444,128 @@ ipcMain.handle('ask', (_e, { messages, context }) => settings.brain === 'claude'
 ipcMain.handle('ollama-models', () => ollamaModels());
 ipcMain.handle('tts', (_e, { text, voice, speed }) => ttsCall({ type: 'speak', text, voice, speed }));
 ipcMain.handle('tts-status', () => ttsCall({ type: 'status' }));
+ipcMain.handle('line', (_e, { kind, vars, context, wait }) => getLine(kind, vars || {}, context || '', wait));
+ipcMain.on('line-context', (_e, ctx) => { lineContext = ctx; });
+
+// ---------- live lines: Alcom writes what he says ----------
+// Reactions (pokes, drags) come from a small stock written ahead of time, so he answers
+// instantly. Everything that depends on the moment (nags, dives, quests) is written on the spot.
+const EVENTS = {
+  poke: 'The keeper just poked you with the mouse cursor.',
+  pokeAngry: 'The keeper has poked you five times in a row. You are losing patience. Threaten them (for example with the Judge) and tell them to go work.',
+  pokeDiving: 'The keeper poked you in the middle of their focus dive. Order them back to their work.',
+  wake: 'The keeper woke you from a nap by poking you. Deny that you were asleep.',
+  pickedUp: 'The keeper grabbed you with the mouse cursor and is dangling you in the air.',
+  dropped: 'The keeper dropped you back onto the taskbar.',
+  thrown: 'The keeper just threw you across the screen and you bounced off the edge. You are outraged.',
+  chatOpen: 'The keeper opened the chat panel to talk to you. Invite them to speak, briefly.',
+  musing: 'You are idly patrolling the taskbar. Say one passing thought about: {seed}.',
+  greet: 'You just appeared on the keeper\'s desktop. Greet them for this time of day ({tod}).',
+  diveStart: 'The keeper just started a {n}-minute focus dive. Send them down.',
+  diveHalf: 'The keeper is halfway through their focus dive. Keep them going.',
+  diveNear: 'Five minutes are left in the keeper\'s focus dive. Push them to finish strong.',
+  diveDone: 'The keeper just finished a full focus dive. It is dive number {n} today. Praise them, in your own grudging way.',
+  diveQuit: 'The keeper abandoned their focus dive early, after only {m} minutes. Scold them.',
+  nag: 'The keeper has not started a focus dive for {m} minutes. Their open quests: {q}. Push them hard to start a dive now.',
+  snooze: 'The keeper asked for 20 more minutes before diving. Grant it, coldly, and warn them.',
+  lateNight: 'It is past midnight and the keeper is still up. Tell them to sleep.',
+  questDone: 'The keeper just completed these quests: {q}. {n} quests remain today.',
+  allDone: 'The keeper finished every quest for today. The seals hold tonight.',
+  gameDive: 'The keeper started a dive in their Abyssal System game ({job}). {left} left. Watch over it.',
+  gameSurfaced: 'The keeper surfaced from their Abyssal System dive. The Judge will review their proof.',
+};
+const BANKED = ['poke', 'pokeAngry', 'pokeDiving', 'wake', 'pickedUp', 'dropped', 'thrown', 'chatOpen'];
+const MUSE_SEEDS = ['the Megalodon you guard', 'Livyatan, the toothed whale', 'the pressure of the trench', 'how bright the surface is',
+  'the keeper\'s placement preparation', 'their DSA practice', 'their projects', 'EVE Online', 'Monster Hunter Wilds', 'Battle Cats',
+  'the keeper\'s YouTube channel', 'ancient marine reptiles', 'their open quests', 'the time of day', 'hydration', 'bioluminescence',
+  'how long you have been alive', 'the taskbar as a seabed', 'the Judge', 'sleep and discipline'];
+const bank = Object.fromEntries(BANKED.map(k => [k, []]));
+const recent = [];
+let lineContext = '';
+let ollamaDownUntil = 0;
+
+const LINE_STYLE = `You are Alcom, an ancient deep-ocean warden who lives as a small 3D figure on your keeper's desktop.
+You guard ancient sea creatures (Megalodon, marine reptiles, Livyatan) in the unexplored deep. You are dry, ancient, a little smug,
+and you call the keeper "surface-dweller" or "Warden" now and then, but you are loyal and on their side, and you hold them accountable.
+Write exactly ONE short line that Alcom says out loud right now: at most 22 words. Plain spoken English.
+No quotation marks, no emojis, no asterisks or stage directions, no hashtags, no names other than those given.
+Examples of his voice:
+Do not tap the glass. I have crushed submarines for less.
+Dive begins. Forty-five minutes. The surface does not exist until I say so.
+You surfaced early. The pressure was not even high yet.`;
+
+function fill(t, vars) { return t.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')); }
+
+function cleanLine(t) {
+  t = (t || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim().split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+  t = t.replace(/^(alcom|line)\s*:\s*/i, '').replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').replace(/\*[^*]*\*/g, '').trim();
+  if (t.length > 220) t = t.slice(0, 220).replace(/\s+\S*$/, '') + '…';
+  return t;
+}
+
+async function writeLine(kind, vars, context) {
+  if (!settings.liveLines || Date.now() < ollamaDownUntil || !EVENTS[kind]) return null;
+  let model = settings.ollamaModel;
+  if (!model) {
+    const list = await ollamaModels();
+    if (!list.ok || !list.models.length) { ollamaDownUntil = Date.now() + 60000; return null; }
+    model = list.models[0];
+  }
+  const situation = fill(EVENTS[kind], vars);
+  const avoid = recent.slice(-6).map(l => '- ' + l).join('\n');
+  try {
+    const res = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model, stream: false, keep_alive: '30m',
+        options: { temperature: 1.0, top_p: 0.95, num_predict: 70, repeat_penalty: 1.15 },
+        messages: [
+          { role: 'system', content: LINE_STYLE + (context ? `\n\nWhat you know right now:\n${context}` : '') },
+          { role: 'user', content: `Situation: ${situation}${avoid ? `\nDo not repeat or closely copy these recent lines:\n${avoid}` : ''}\nAlcom's line:` },
+        ],
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const line = cleanLine(data.message?.content);
+    return line.length >= 3 ? line : null;
+  } catch (e) {
+    if (/ECONNREFUSED|fetch failed/i.test(e.message + (e.cause?.code || ''))) ollamaDownUntil = Date.now() + 60000;
+    return null;
+  }
+}
+
+function remember(line) { recent.push(line); if (recent.length > 20) recent.shift(); }
+
+async function getLine(kind, vars, context, wait = true) {
+  if (context) lineContext = context;
+  if (bank[kind]?.length) { const l = bank[kind].shift(); remember(l); refillSoon(); return l; }
+  if (BANKED.includes(kind)) { refillSoon(); if (!wait) return null; }
+  const l = await writeLine(kind, vars, lineContext);
+  if (l) remember(l);
+  return l;
+}
+
+// Keep 2 fresh lines of each reaction ready, writing one at a time in the background.
+let refilling = false;
+function refillSoon() { setTimeout(refill, 1500); }
+async function refill() {
+  if (refilling || !settings.liveLines || !win || !win.isVisible()) return;
+  const kind = BANKED.slice().sort((a, b) => bank[a].length - bank[b].length)[0];
+  if (bank[kind].length >= 2) return;
+  refilling = true;
+  try {
+    const l = await writeLine(kind, {}, lineContext);
+    if (l) bank[kind].push(l);
+  } finally { refilling = false; }
+  if (Date.now() > ollamaDownUntil) refillSoon();
+}
+// musing seeds are picked here so the renderer doesn't need the list
+ipcMain.handle('muse', async (_e, { context }) => {
+  const seed = MUSE_SEEDS[Math.floor(Math.random() * MUSE_SEEDS.length)];
+  return getLine('musing', { seed }, context || '', true);
+});
 
 // ---------- voice (separate process, see tts-worker.js) ----------
 let ttsProc = null, ttsSeq = 0;
@@ -504,6 +628,8 @@ app.whenReady().then(() => {
 
   // load the voice model in the background so his first line isn't slow
   if (settings.voice) setTimeout(() => ttsCall({ type: 'init' }), 4000);
+  // start writing a stock of fresh reactions once the app has settled
+  setTimeout(refill, 8000);
 
   globalShortcut.register('Control+Alt+A', toggleVisible);
   globalShortcut.register('Control+Alt+C', showChat);
