@@ -21,8 +21,10 @@ let lastInteraction = Date.now();
 
 const me = {
   x: W - 240, y: 0, vx: 0, vy: 0,
-  mode: 'idle',               // idle | walk | held | fall | dive | sleep
+  mode: 'idle',               // idle | walk | sit | climb | mantle | held | fall | dive | sleep
   target: 0, until: 0,
+  surface: null,              // null = the taskbar, else the id of the window he stands on
+  plan: null,                 // what he's on his way to do: { type: 'climb' | 'jump' | 'jumpDown', ... }
   oneShot: null, oneShotUntil: 0,
   moodUntil: 0,
   wasThrown: false,
@@ -40,7 +42,7 @@ function report() { bridge.reportState({ diving: diving(), walking: settings.wal
 
 function baseMode() { return diving() ? 'dive' : 'idle'; }
 function basePose() {
-  return { idle: 'idle', walk: 'walk', held: 'held', fall: 'fall', dive: 'typing', sleep: 'sleep' }[me.mode] || 'idle';
+  return { idle: 'idle', walk: 'walk', sit: 'sit', climb: 'climb', mantle: 'climb', held: 'held', fall: 'fall', dive: 'typing', sleep: 'sleep' }[me.mode] || 'idle';
 }
 function baseExpr() { return me.mode === 'sleep' ? 'sleep' : diving() ? 'focused' : 'normal'; }
 
@@ -63,7 +65,7 @@ function place() {
   me.x = clamp(me.x, w * 0.35, W - w * 0.35);
   const feet = alcom.feetOffsetPx();
   const left = me.x - w / 2;
-  const top = H - me.y - h + feet;
+  const top = H - me.y - h + feet + alcom.seatPx();
   mateEl.style.transform = `translate(${left}px, ${top}px)`;
   const headTop = top + h - alcom.headPx();
   badge.style.top = (h - alcom.headPx() - 30) + 'px';
@@ -97,16 +99,17 @@ const voice = new Voice(bridge, alcom);
 let voiceWarned = false;
 voice.onError = err => { if (!voiceWarned) { voiceWarned = true; console.warn('voice:', err); } };
 // A fresh line written by Llama for this moment; the stock line only if Ollama isn't there.
-async function liveLine(kind, vars = {}, { wait = true, fallback } = {}) {
+async function liveLine(kind, vars = {}, { wait = true, fallback, timeout } = {}) {
   let text = null;
   if (settings.liveLines !== false && bridge.line) {
     const ask = bridge.line(kind, vars, context(), wait).catch(() => null);
-    text = await (wait ? Promise.race([ask, new Promise(r => setTimeout(() => r(null), 9000))]) : ask);
+    text = await (wait ? Promise.race([ask, new Promise(r => setTimeout(() => r(null), timeout || 9000))]) : ask);
   }
   return text || fallback || pick(LINES[kind] || LINES.poke, vars);
 }
 async function sayLive(kind, vars, opts = {}) {
-  const text = await liveLine(kind, vars, { wait: opts.wait ?? true, fallback: opts.fallback });
+  const text = await liveLine(kind, vars, { wait: opts.wait ?? true, fallback: opts.fallback, timeout: opts.timeout });
+  if (!text) return null;
   say(text, opts);
   return text;
 }
@@ -183,7 +186,7 @@ badge.addEventListener('click', () => openChat());
 function pickUp() {
   lastInteraction = now();
   canvas.classList.add('grabbing');
-  me.mode = 'held'; me.oneShot = null; alcom.setFacing(0);
+  me.mode = 'held'; me.oneShot = null; me.plan = null; me.surface = null; alcom.setFacing(0);
   mood('surprised', 1.5);
   if (Math.random() < 0.6) sayLive('pickedUp', {}, { ms: 2500, wait: false });
 }
@@ -205,8 +208,8 @@ function poke() {
   if (pokes.length >= 5) { sayLive('pokeAngry', {}, { expr: 'breach', wait: false }); oneShot('defeated', 1.2); pokes = []; return; }
   sayLive('poke', {}, { expr: Math.random() < 0.5 ? 'happy' : 'surprised', wait: false });
   oneShot(Math.random() < 0.3 && alcom.hasClip('wave') ? 'wave' : 'hop', 0.9);
-  if (me.mode === 'walk') me.mode = 'idle';
-  alcom.setFacing(0);
+  if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
+  if (me.mode !== 'climb' && me.mode !== 'mantle') alcom.setFacing(0);
 }
 
 // ---------- dives ----------
@@ -507,27 +510,164 @@ $('pickSave').onclick = () => bridge.chooseAbyssal();
 
 // ---------- the brain ----------
 let nextMuseAt = Date.now() + 45000;
+
+// ---------- the world: taskbar + your open windows ----------
+let wins = [];                   // [{ id, z, x, y, w, h, max, app }] in this window's coordinates; z 0 = front
+const winById = id => wins.find(v => v.id === id);
+const topOf = v => H - v.y;      // a window's top edge as a height above the taskbar
+// Is screen point (x, y) hidden under a window that sits in front of z?
+const covered = (x, y, z) => wins.some(v => v.z < z && x > v.x && x < v.x + v.w && y > v.y && y < v.y + v.h);
+// The stretch of a window's top edge he can stand on (not under other windows), or null.
+// His standing height in pixels (the canvas is taller than he is).
+const figH = () => Math.max(50, alcom.headPx() - alcom.feetOffsetPx());
+function ledge(v) {
+  const [w] = size, h = figH();
+  if (v.max || v.y < h * 0.85 || v.y > H - 60 || v.w < w * 1.1) return null;
+  let best = null, cur = null;
+  for (let x = v.x + w * 0.22; x <= v.x + v.w - w * 0.22; x += 12) {
+    if (!covered(x, v.y + 3, v.z) && x > 0 && x < W) { if (!cur) cur = { a: x, b: x }; else cur.b = x; }
+    else { if (cur && (!best || cur.b - cur.a > best.b - best.a)) best = cur; cur = null; }
+  }
+  if (cur && (!best || cur.b - cur.a > best.b - best.a)) best = cur;
+  return best && best.b - best.a > w * 0.4 ? best : null;
+}
+let lastRideLine = 0;
+function onWindows(list) {
+  const before = new Map(wins.map(v => [v.id, v]));
+  wins = Array.isArray(list) ? list : [];
+  if (me.surface) {
+    const v = winById(me.surface), old = before.get(me.surface);
+    if (!v || v.max) { fallOff('floorGone', old); return; }
+    if (old) {
+      const dx = v.x - old.x, dy = v.y - old.y;
+      if (dx || dy) {
+        me.x += dx; me.target += dx; me.y = topOf(v);
+        if (Math.hypot(dx, dy) > 25 && now() - lastRideLine > 45000 && me.mode !== 'held') {
+          lastRideLine = now(); oneShot('fall', 0.8); mood('surprised', 2);
+          sayLive('ride', { app: v.app }, { expr: 'surprised', timeout: 5000 });
+        }
+      }
+    }
+    const L = ledge(v);
+    if (!L || me.x < L.a - size[0] * 0.25 || me.x > L.b + size[0] * 0.25) fallOff(null, v);
+  }
+  if (me.plan?.win && !winById(me.plan.win)) { me.plan = null; if (me.mode === 'climb' || me.mode === 'mantle') fallOff(null); else if (me.mode === 'walk') me.mode = 'idle'; }
+}
+function fallOff(event, v) {
+  me.surface = null; me.plan = null; me.mode = 'fall'; me.vx = rand(-60, 60); me.vy = 120;
+  if (event) { mood('surprised', 2); sayLive(event, { app: v?.app || 'window' }, { expr: 'surprised', timeout: 5000 }); }
+}
+function chance(p) { return Math.random() < p; }
+
+// Pick a window to go up: climb its side if it reaches down near the taskbar, else jump if it's low enough.
+function planWindowTrip() {
+  const [w] = size, h = figH();
+  const here = me.surface ? winById(me.surface) : null;
+  const options = wins.filter(v => v.id !== me.surface).map(v => ({ v, L: ledge(v) })).filter(o => o.L);
+  if (!options.length) return false;
+  const { v, L } = options[Math.floor(Math.random() * options.length)];
+  const top = topOf(v), rise = top - me.y;
+  const gap = H - (v.y + v.h);                       // space between the window's bottom and the taskbar
+  if (!here && gap < h * 0.7 && rise > h * 0.6) {
+    // climb a side wall: whichever side has room and is closer
+    const left = v.x - w * 0.35 > 0, right = v.x + v.w + w * 0.35 < W;
+    if (!left && !right) return false;
+    const side = left && right ? (Math.abs(me.x - v.x) < Math.abs(me.x - v.x - v.w) ? 'L' : 'R') : left ? 'L' : 'R';
+    me.plan = { type: 'climb', win: v.id, side };
+    me.target = side === 'L' ? v.x - w * 0.14 : v.x + v.w + w * 0.14;
+    me.mode = 'walk';
+    return true;
+  }
+  if (rise > -h * 4 && rise < h * 1.7 && Math.abs(rise) > 10) {
+    // jump across or up: walk to a take-off spot beside the landing point
+    const land = clamp(me.x, L.a + w * 0.1, L.b - w * 0.1);
+    const takeoff = clamp(land + (me.x < land ? -1 : 1) * w * 0.8, w * 0.4, W - w * 0.4);
+    if (here) { const HL = ledge(here); if (!HL || takeoff < HL.a || takeoff > HL.b) return false; }
+    me.plan = { type: 'jump', win: v.id, land };
+    me.target = takeoff; me.mode = 'walk';
+    return true;
+  }
+  return false;
+}
+function jumpTo(v, landX) {
+  const h = figH();
+  const dy = topOf(v) - me.y, dx = landX - me.x;
+  const apex = Math.max(dy, 0) + h * 0.35;
+  const vy0 = Math.sqrt(2 * GRAVITY * apex);
+  const T = vy0 / GRAVITY + Math.sqrt(2 * Math.max(apex - dy, 1) / GRAVITY);
+  me.vx = dx / T; me.vy = vy0; me.surface = null; me.mode = 'fall'; me.jumping = true;
+  alcom.setFacing(Math.sign(dx) || 0);
+}
+
 function decide() {
   const t = now();
+  if (me.mode === 'sit' && t > me.until) { me.mode = 'idle'; me.until = t + rand(1500, 4000); return; }
   if (me.mode !== 'idle' || t < me.until || !chat.classList.contains('hidden')) return;
   if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; return; }
-  const r = Math.random();
-  if (settings.walking && r < 0.55) {
-    const [w] = size;
-    let target;
-    do { target = rand(w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 140 && W > 500);
-    me.target = target; me.mode = 'walk';
-    return;
-  }
   if (t > nextMuseAt && bubble.classList.contains('hidden')) {
     // an idle thought every few minutes, written fresh for this moment
     nextMuseAt = t + rand(2 * MIN, 4 * MIN);
     const muse = settings.liveLines !== false && bridge.muse ? bridge.muse(context()).catch(() => null) : Promise.resolve(null);
     muse.then(line => { if (bubble.classList.contains('hidden') && me.mode !== 'held' && chat.classList.contains('hidden')) say(line || pick(LINES.musing), { silent: settings.speakMusings === false }); });
   }
-  else if (r < 0.75) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
+  const [w] = size;
+  const r = Math.random();
+  const roam = settings.walking !== false;
+  const onWin = me.surface ? winById(me.surface) : null;
+  const where = onWin ? `the top of the ${onWin.app} window` : 'the taskbar';
+  if (onWin) {
+    const L = ledge(onWin);
+    if (!L) { fallOff(null); return; }
+    const stayed = t - (me.since || t);
+    if (roam && (r < 0.18 || stayed > rand(1.5, 3) * MIN)) {
+      // hop down: walk to the nearer end, then drop
+      const end = me.x - L.a < L.b - me.x ? L.a : L.b;
+      me.plan = { type: 'jumpDown', dir: end === L.a ? -1 : 1 };
+      me.target = end; me.mode = 'walk'; return;
+    }
+    if (roam && r < 0.4) { me.target = rand(L.a, L.b); me.mode = 'walk'; return; }
+    if (r < 0.75) { me.mode = 'sit'; alcom.setFacing(0); me.until = t + rand(12000, 35000); if (chance(0.25)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+  } else {
+    if (roam && settings.climbWindows !== false && r < 0.3 && planWindowTrip()) return;
+    if (roam && r < 0.55) {
+      let target, n = 0;
+      do { target = clamp(me.x + rand(-450, 450), w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 120 && ++n < 10);
+      me.target = target; me.mode = 'walk'; return;
+    }
+    if (r < 0.8) { me.mode = 'sit'; alcom.setFacing(0); me.until = t + rand(10000, 30000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+  }
+  if (r < 0.9) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
   alcom.setFacing(0);
-  me.until = t + rand(4000, 9000);
+  me.until = t + rand(3000, 8000);
+}
+
+// Reached the walk target: carry on with the plan, if there is one.
+function arrive() {
+  const p = me.plan; me.plan = null;
+  const [w, h] = size;
+  if (p?.type === 'climb') {
+    const v = winById(p.win); if (!v) { me.mode = 'idle'; return; }
+    me.plan = p; me.mode = 'climb'; alcom.setFacing(p.side === 'L' ? 1 : -1);
+    if (chance(0.35)) sayLive('climbStart', { app: v.app }, { timeout: 5000 });
+    return;
+  }
+  if (p?.type === 'jump') {
+    const v = winById(p.win), L = v && ledge(v);
+    if (!v || !L) { me.mode = 'idle'; return; }
+    jumpTo(v, clamp(p.land, L.a, L.b)); return;
+  }
+  if (p?.type === 'jumpDown') {
+    const v = winById(me.surface);
+    me.surface = null; me.mode = 'fall'; me.vx = p.dir * rand(120, 220); me.vy = 420; me.jumping = true;
+    if (v && chance(0.3)) sayLive('jumpDown', { app: v.app }, { timeout: 5000 });
+    return;
+  }
+  me.mode = 'idle'; alcom.setFacing(0); me.until = now() + rand(3000, 8000);
+}
+
+function landOn(v) {
+  me.surface = v ? v.id : null; me.since = now();
+  if (v && !me.wasThrown && chance(0.6)) sayLive('perch', { app: v.app }, { timeout: 5000 });
 }
 
 let last = performance.now();
@@ -541,28 +681,69 @@ function frame(t) {
       const dx = me.target - me.x;
       const dir = Math.sign(dx);
       alcom.setFacing(dir);
-      me.x += dir * Math.min(Math.abs(dx), speed * dt);
-      if (Math.abs(dx) < 3) { me.mode = 'idle'; alcom.setFacing(0); me.until = now() + rand(3000, 8000); }
+      me.x += dir * Math.min(Math.abs(dx), speed * (me.surface ? 0.8 : 1) * dt);
+      if (Math.abs(dx) < 3) arrive();
+      break;
+    }
+    case 'climb': {
+      const v = me.plan && winById(me.plan.win);
+      if (!v) { fallOff(null); break; }
+      me.x = me.plan.side === 'L' ? v.x - w * 0.14 : v.x + v.w + w * 0.14;
+      me.y += speed * 0.75 * dt;
+      if (me.y >= topOf(v) - h * 0.05) {
+        me.mode = 'mantle'; me.mantleFrom = { x: me.x, y: me.y, t: now() };
+        const L = ledge(v);
+        me.mantleTo = L ? clamp(me.plan.side === 'L' ? v.x + w * 0.3 : v.x + v.w - w * 0.3, L.a, L.b) : me.x;
+      }
+      break;
+    }
+    case 'mantle': {
+      const v = me.plan && winById(me.plan.win);
+      if (!v) { fallOff(null); break; }
+      const k = Math.min(1, (now() - me.mantleFrom.t) / 450);
+      me.x = me.mantleFrom.x + (me.mantleTo - me.mantleFrom.x) * k;
+      me.y = me.mantleFrom.y + (topOf(v) - me.mantleFrom.y) * Math.min(1, k * 1.6);
+      if (k >= 1) { me.plan = null; me.y = topOf(v); me.mode = 'idle'; alcom.setFacing(0); oneShot('hop', 0.5); me.until = now() + rand(2000, 4000); landOn(v); }
       break;
     }
     case 'fall': {
+      const prevY = me.y;
       me.vy -= GRAVITY * dt;
       me.x += me.vx * dt; me.y += me.vy * dt;
-      me.vx *= Math.pow(0.6, dt);
+      if (!me.jumping) me.vx *= Math.pow(0.6, dt);
       const half = w * 0.35;
       if (me.x < half) { me.x = half; me.vx = -me.vx * 0.5; }
       if (me.x > W - half) { me.x = W - half; me.vx = -me.vx * 0.5; }
       if (me.y > H - h * 0.9) { me.y = H - h * 0.9; me.vy = -Math.abs(me.vy) * 0.3; }
+      // landing on a window top on the way down
+      let landed = null;
+      if (me.vy < 0) {
+        for (const v of wins) {
+          const top = topOf(v);
+          if (prevY >= top && me.y <= top) {
+            const L = ledge(v);
+            if (L && me.x >= L.a - w * 0.1 && me.x <= L.b + w * 0.1 && (!landed || top > topOf(landed))) landed = v;
+          }
+        }
+      }
+      if (landed) {
+        me.y = topOf(landed); me.vx = 0; me.vy = 0; me.jumping = false;
+        me.x = clamp(me.x, ledge(landed).a, ledge(landed).b);
+        me.mode = baseMode(); oneShot('land', 0.35); landOn(landed);
+        if (me.wasThrown) sayLive('thrown', {}, { expr: 'angry', wait: false });
+        me.wasThrown = false; me.until = now() + rand(2500, 5000);
+        break;
+      }
       if (me.y <= 0) {
         me.y = 0;
         if (me.vy < -900) { me.vy = -me.vy * 0.28; me.vx *= 0.6; }
         else {
-          me.vy = 0; me.vx = 0;
+          me.vy = 0; me.vx = 0; me.jumping = false; me.surface = null;
           me.mode = baseMode();
           oneShot('land', 0.35);
           if (!greeted) greet();
           else if (me.wasThrown) sayLive('thrown', {}, { expr: 'angry', wait: false });
-          else if (Math.random() < 0.5) sayLive('dropped', {}, { expr: 'sad', ms: 2600, wait: false });
+          else if (Math.random() < 0.3) sayLive('dropped', {}, { expr: 'sad', ms: 2600, wait: false });
           me.wasThrown = false;
           me.until = now() + rand(2500, 5000);
         }
@@ -601,7 +782,8 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'stop-dive': quitDive(); break;
     case 'open-chat': openChat(); break;
     case 'open-settings': openChat(); showSettings(true); break;
-    case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; break;
+    case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; me.surface = null; me.plan = null; break;
+    case 'windows': onWindows(payload); break;
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
     case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old shell.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'There. That is more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
     case 'abyssal': onAbyssal(payload); break;
@@ -613,15 +795,14 @@ bridge.onCmd(async ({ type, payload }) => {
     }
   }
 });
-bridge.onWorkArea(a => { W = a.width; H = a.height; place(); });
-addEventListener('resize', () => { W = innerWidth; H = innerHeight; place(); });
+bridge.onWorkArea(a => { W = a.width; H = a.ground ?? a.height; place(); });
 
 // ---------- boot ----------
 (async function boot() {
   const init = await bridge.init();
   settings = init.settings; state = init.state || {}; abyssal = init.abyssal || { linked: false };
   modelInfo = init.model;
-  W = innerWidth || init.workArea.width; H = innerHeight || init.workArea.height;
+  W = init.workArea.width || innerWidth; H = init.workArea.ground ?? init.workArea.height ?? innerHeight;
   applySize();
   await alcom.load(modelInfo);
   if (state.diveEnd && state.diveEnd <= now()) { state.diveEnd = null; state.diveStart = null; saveState(); }
@@ -633,7 +814,7 @@ addEventListener('resize', () => { W = innerWidth; H = innerHeight; place(); });
   setInterval(checkNag, 30000);
   setInterval(refreshAbyssal, 3 * MIN);
   if (bridge.lineContext) { bridge.lineContext(context()); setInterval(() => bridge.lineContext(context()), MIN); }
-  window.__mate = { me, alcom, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
+  window.__mate = { me, alcom, wins: () => wins, ledge, planWindowTrip, onWindows, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
 })();
 
 // ---------- browser preview (no Electron) ----------
@@ -642,7 +823,7 @@ function devBridge() {
   let s = { size: q.get('size') || 'medium', walking: q.get('walk') !== '0', voice: false, nagMinutes: 90, activeHours: [9, 23], diveMinutes: 45, claudeModel: 'claude-sonnet-5-5', brain: 'ollama', hasKey: q.get('key') !== '0' };
   const quests = [{ title: 'DSA: 3 problems', done: true }, { title: 'Workout', done: false }, { title: 'MyShell: pipes', done: false }, { title: 'Record a video', done: false }];
   return {
-    init: async () => ({ settings: s, workArea: { x: 0, y: 0, width: innerWidth, height: innerHeight }, model: q.get('model') ? { main: q.get('model'), name: q.get('model'), anims: {}, rigAnims: q.get('anims') } : null, state: {}, abyssal: { linked: true, quests } }),
+    init: async () => ({ settings: s, workArea: { width: innerWidth, height: innerHeight, ground: innerHeight - +(q.get('taskbar') || 0) }, model: q.get('model') ? { main: q.get('model'), name: q.get('model'), anims: {}, rigAnims: q.get('anims') } : null, state: {}, abyssal: { linked: true, quests } }),
     setIgnore() { }, focus() { }, contextMenu() { console.log('[menu]'); }, reportState() { },
     notify: (t, b) => console.log('[notify]', t, b),
     saveState: async () => true,

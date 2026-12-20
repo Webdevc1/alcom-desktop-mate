@@ -9,7 +9,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { hasMixamoRig, prepareArmor, buildSource, playClip, driveArmor, matchRest } from './armorRig.js';
+import { hasMixamoRig, prepareArmor, buildSource, playClip, driveArmor, matchRest, aim } from './armorRig.js';
 
 const ANIM_WORDS = {
   idle: ['idle', 'breath', 'stand'],
@@ -91,6 +91,17 @@ export class Alcom {
     const halfH = DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     return ((this.topY - (LOOK_Y - halfH)) / (2 * halfH)) * this.h;
   }
+
+  unitsToPx(u) {
+    const halfH = DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    return (u / (2 * halfH)) * this.h;
+  }
+  // How far his seat is above his feet, in pixels (used to lower him when he sits).
+  seatPx() {
+    const hips = this.rig?.bind?.hipsRest?.y ?? (this.parts ? 0.74 : HEIGHT * 0.5);
+    return this.unitsToPx(Math.max(0, hips - 0.1)) * (this.sitAmt || 0);
+  }
+  get sitting() { return this.pose === 'sit' || this.pose === 'sleep'; }
 
   clearBody() {
     for (const c of [...this.turn.children]) this.turn.remove(c);
@@ -340,9 +351,10 @@ export class Alcom {
     const t = this.t, pt = this.poseT, pose = this.pose;
     if (this.mixer) this.mixer.update(dt);
     if (this.rig && this.anim) driveArmor(this.rig, this.anim, dt);
+    this.sitAmt = (this.sitAmt || 0) + ((this.sitting ? 1 : 0) - (this.sitAmt || 0)) * Math.min(1, dt * 6);
 
-    // facing
-    const target = this.facing * 1.15;
+    // facing (side-on to the wall while climbing)
+    const target = this.facing * (pose === 'climb' ? 1.45 : 1.15);
     this.turn.rotation.y += (target - this.turn.rotation.y) * Math.min(1, dt * 8);
 
     // shared root motion (works for both the model and the stand-in)
@@ -357,13 +369,50 @@ export class Alcom {
     if (pose === 'victory' && !clip) y = Math.max(0, Math.sin(pt * 7)) * 0.32;
     if (pose === 'hop') y = Math.max(0, Math.sin(pt * 9)) * 0.18 * Math.max(0, 1 - pt);
     if (pose === 'defeated' && !clip) rx = 0.15;
-    if (pose === 'sleep' && !clip) rz = 0.06;
+    if (pose === 'climb') y = Math.abs(Math.sin(t * 5)) * 0.03;
     m.position.y = y; m.rotation.z = rz; m.rotation.x = rx;
     m.scale.set(1 + (1 - sy) * 0.5, sy, 1 + (1 - sy) * 0.5);
 
+    if (this.rig?.bind) this.poseBones(pose, t);
     if (this.parts) this.animatePlaceholder(dt);
     if (this.vrm) this.animateVrm(dt);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // Poses the clips don't have: sitting on an edge with legs dangling, and climbing a wall.
+  poseBones(pose, t) {
+    if (pose !== 'climb' && (this.sitAmt || 0) < 0.02) return;   // also eases out of sitting
+    const A = this.rig.bind.all;
+    this.motion.updateMatrixWorld(true);
+    const q = this.rig.root.getWorldQuaternion(new THREE.Quaternion());
+    const d = (x, y, z) => new THREE.Vector3(x, y, z).normalize().applyQuaternion(q);
+    const point = (n, dir) => {
+      const b = A[n], k = b && b.children.find(c => /^mixamorig/.test(c.name));
+      if (b && k) aim(b, k, dir);
+    };
+    if (pose === 'climb') {
+      const kL = (Math.sin(t * 5) + 1) / 2, kR = 1 - kL;          // left hand reaches while right pulls
+      const arm = (s, k) => d(s * (0.25 - 0.12 * k), 0.35 + 0.65 * k, 0.6 - 0.3 * k);
+      point('LeftArm', arm(1, kL)); point('LeftForeArm', d(0.05, 0.55 + 0.45 * kL, 0.5 - 0.25 * kL));
+      point('RightArm', arm(-1, kR)); point('RightForeArm', d(-0.05, 0.55 + 0.45 * kR, 0.5 - 0.25 * kR));
+      const leg = (s, k) => d(s * 0.1, -1 + 0.8 * k, 0.15 + 0.75 * k);
+      point('LeftUpLeg', leg(1, kR)); point('LeftLeg', d(0.05, -1, 0.15 - 0.3 * kR));
+      point('RightUpLeg', leg(-1, kL)); point('RightLeg', d(-0.05, -1, 0.15 - 0.3 * kL));
+      return;
+    }
+    // sitting: thighs forward, shins hanging and swinging a little
+    const k = this.sitAmt || 0;
+    const mix = (a, b) => a.clone().lerp(b, k).normalize();
+    const sw = pose === 'sleep' ? 0 : Math.sin(t * 1.7) * 0.28, sw2 = pose === 'sleep' ? 0 : Math.sin(t * 1.7 + 1.4) * 0.28;
+    point('LeftUpLeg', mix(d(0.08, -1, 0.02), d(0.14, -0.1, 1)));
+    point('RightUpLeg', mix(d(-0.08, -1, 0.02), d(-0.14, -0.1, 1)));
+    point('LeftLeg', mix(d(0.02, -1, 0.05), d(0.03, -1, 0.15 + sw)));
+    point('RightLeg', mix(d(-0.02, -1, 0.05), d(-0.03, -1, 0.15 + sw2)));
+    point('LeftArm', mix(d(0.3, -0.95, 0.02), d(0.42, -0.85, 0.1)));
+    point('RightArm', mix(d(-0.3, -0.95, 0.02), d(-0.42, -0.85, 0.1)));
+    point('LeftForeArm', mix(d(0.1, -1, 0.1), d(0.05, -0.75, 0.6)));
+    point('RightForeArm', mix(d(-0.1, -1, 0.1), d(-0.05, -0.75, 0.6)));
+    if (pose === 'sleep') { point('Neck', d(0.1, 0.8, 0.45)); }
   }
 
   animatePlaceholder(dt) {
@@ -388,7 +437,12 @@ export class Alcom {
       case 'hop': armLz = 0.9; armRz = -0.9; break;
       case 'wave': armRz = -2.4 + Math.sin(pt * 12) * 0.35; break;
       case 'defeated': headX = 0.5; torsoX = 0.2; armLx = 0.15; armRx = 0.15; break;
-      case 'sleep': headX = 0.35; headZ = 0.18; break;
+      case 'sleep': headX = 0.35; headZ = 0.18; legL = -1.45; legR = -1.45; break;
+      case 'sit': legL = -1.45 + Math.sin(t * 1.7) * 0.25; legR = -1.45 + Math.sin(t * 1.7 + 1.4) * 0.25; armLz = 0.35; armRz = -0.35; break;
+      case 'climb': {
+        const s = Math.sin(t * 5);
+        armLz = 2.5 + s * 0.4; armRz = -2.5 + s * 0.4; armLx = -0.4; armRx = -0.4; legL = -0.9 * Math.max(0, -s); legR = -0.9 * Math.max(0, s); break;
+      }
       case 'pushups': armLz = 0.6; armRz = -0.6; break;
       case 'think': armRx = -1.6; armRz = 0.5; headZ = 0.15; break;
       default: armLx = Math.sin(t * 1.3) * 0.04; armRx = -Math.sin(t * 1.3) * 0.04; headZ = Math.sin(t * 0.7) * 0.04;
