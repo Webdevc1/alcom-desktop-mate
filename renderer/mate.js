@@ -509,7 +509,7 @@ $('pickModel').onclick = () => bridge.chooseModel();
 $('pickSave').onclick = () => bridge.chooseAbyssal();
 
 // ---------- the brain ----------
-let nextMuseAt = Date.now() + 45000;
+let nextMuseAt = Date.now() + 20000;
 
 // ---------- the world: taskbar + your open windows ----------
 let wins = [];                   // [{ id, z, x, y, w, h, max, app }] in this window's coordinates; z 0 = front
@@ -606,7 +606,7 @@ function decide() {
   if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; return; }
   if (t > nextMuseAt && bubble.classList.contains('hidden')) {
     // an idle thought every few minutes, written fresh for this moment
-    nextMuseAt = t + rand(2 * MIN, 4 * MIN);
+    nextMuseAt = t + rand(40000, 80000);   // was every 2-4 minutes
     const muse = settings.liveLines !== false && bridge.muse ? bridge.muse(context()).catch(() => null) : Promise.resolve(null);
     muse.then(line => { if (bubble.classList.contains('hidden') && me.mode !== 'held' && chat.classList.contains('hidden')) say(line || pick(LINES.musing), { silent: settings.speakMusings === false }); });
   }
