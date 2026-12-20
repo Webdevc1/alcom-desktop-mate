@@ -18,6 +18,8 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 | `Ctrl+Alt+C` | Talk to Alcom. |
 | `Ctrl+Alt+A` | Hide or show him (e.g. before recording or gaming). |
 
+**Around your screen:** he sits on the taskbar with his legs dangling, climbs up the sides of open windows, walks along their tops and sits on the edge, then jumps back down. Drag a window he's standing on and he rides it. Close or minimize it and he falls. Throw him and he can land on a window. Tray → **Climb on my windows** turns this off. Window positions come from `windows-helper.ps1`, a small read-only PowerShell script, and problems are logged in `logs\windows-helper.log`.
+
 **Dives:** 45 minutes by default. He stands still with a timer over his head, tells you at the halfway point and with 5 minutes left, and celebrates (with a Windows notification) when you finish. Ending early gets you red eyes and a lecture.
 
 **Nags:** between 9:00 and 23:00, if you haven't started a dive in 90 minutes, he goes red and nags you, listing your open quests. You can start a dive or buy 20 minutes. After midnight he tells you to sleep, once.

@@ -9,6 +9,7 @@ const {
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const { spawn } = require('child_process');
 
 const APP_DIR = __dirname;
 const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
@@ -44,6 +45,7 @@ const DEFAULTS = {
   voiceSpeed: 1.0,
   liveLines: true,          // Alcom writes his own lines with Ollama
   speakMusings: true,
+  climbWindows: true,       // climb and sit on open windows (Windows only)
   nagMinutes: 90,           // nag if no dive started for this long
   activeHours: [9, 23],     // nags only between these hours
   diveMinutes: 45,
@@ -321,10 +323,16 @@ async function askClaude(messages, context) {
 }
 
 // ---------- window ----------
+// The window covers the whole screen (taskbar included, so his legs can dangle over it).
+// 'ground' is the top of the taskbar, in the window's own coordinates.
+function layout() {
+  const d = screen.getPrimaryDisplay(), b = d.bounds, wa = d.workArea;
+  return { width: b.width, height: b.height, ground: wa.y + wa.height - b.y, left: wa.x - b.x, right: wa.x + wa.width - b.x, top: wa.y - b.y };
+}
 function createWindow() {
-  const wa = screen.getPrimaryDisplay().workArea;
+  const b = screen.getPrimaryDisplay().bounds;
   win = new BrowserWindow({
-    x: wa.x, y: wa.y, width: wa.width, height: wa.height,
+    x: b.x, y: b.y, width: b.width, height: b.height,
     transparent: true, frame: false, resizable: false, movable: false,
     hasShadow: false, skipTaskbar: true, alwaysOnTop: true, focusable: true,
     backgroundColor: '#00000000', show: false,
@@ -338,9 +346,8 @@ function createWindow() {
 
   const fit = () => {
     if (!win) return;
-    const a = screen.getPrimaryDisplay().workArea;
-    win.setBounds(a);
-    win.webContents.send('work-area', a);
+    win.setBounds(screen.getPrimaryDisplay().bounds);
+    win.webContents.send('work-area', layout());
   };
   screen.on('display-metrics-changed', fit);
   screen.on('display-added', fit);
@@ -348,6 +355,55 @@ function createWindow() {
 }
 
 function send(type, payload) { if (win) win.webContents.send('cmd', { type, payload }); }
+
+// ---------- where your windows are (windows-helper.ps1) ----------
+let winHelper = null, lastWinsJson = '', winLog = null;
+function helperLog(msg) {
+  try {
+    if (!winLog) { fs.mkdirSync(path.join(APP_DIR, 'logs'), { recursive: true }); winLog = fs.createWriteStream(path.join(APP_DIR, 'logs', 'windows-helper.log'), { flags: 'w' }); }
+    winLog.write(`[${new Date().toISOString()}] ${msg}\n`);
+  } catch { }
+}
+function startWindowWatch() {
+  if (process.platform !== 'win32' || !settings.climbWindows || winHelper) return;
+  helperLog('starting');
+  winHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(APP_DIR, 'windows-helper.ps1'), '-SkipPid', String(process.pid)], { windowsHide: true });
+  let buf = '', count = 0;
+  winHelper.stdout.setEncoding('utf8');
+  winHelper.stdout.on('data', d => {
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (line.startsWith('[')) { if (count++ < 2) helperLog('first data: ' + line.slice(0, 600)); onWindows(line); }
+      else if (line) helperLog('out: ' + line);
+    }
+  });
+  winHelper.stderr.setEncoding('utf8');
+  winHelper.stderr.on('data', d => helperLog('err: ' + d));
+  winHelper.on('error', e => helperLog('spawn error: ' + e.message));
+  winHelper.on('exit', code => {
+    helperLog('exit ' + code); winHelper = null;
+    if (settings.climbWindows && !app.isQuitting) setTimeout(startWindowWatch, 15000);
+  });
+}
+function stopWindowWatch() { if (winHelper) { winHelper.kill(); winHelper = null; } send('windows', []); }
+function appName(title) {
+  const parts = String(title || '').split(/\s[-–—|]\s/).map(x => x.trim()).filter(Boolean);
+  return (parts[parts.length - 1] || 'window').slice(0, 40);
+}
+function onWindows(line) {
+  if (line === lastWinsJson) return;
+  lastWinsJson = line;
+  let list; try { list = JSON.parse(line); } catch { return; }
+  const b = screen.getPrimaryDisplay().bounds;
+  const toDip = r => (screen.screenToDipRect ? screen.screenToDipRect(null, r) : r);
+  const out = list.map(w => {
+    const r = toDip({ x: w.x, y: w.y, width: w.r - w.x, height: w.b - w.y });
+    return { id: w.id, z: w.z, x: r.x - b.x, y: r.y - b.y, w: r.width, h: r.height, max: !!w.max, app: appName(w.t) };
+  }).filter(w => w.x < b.width && w.x + w.w > 0 && w.y < b.height && w.y + w.h > 0);
+  send('windows', out);
+}
 
 function toggleVisible() {
   if (!win) return;
@@ -397,6 +453,7 @@ function buildMenu() {
     { label: 'Walk around', type: 'checkbox', checked: settings.walking, click: m => { settings.walking = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Speak lines out loud', type: 'checkbox', checked: settings.voice, click: m => { settings.voice = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Size', submenu: ['small', 'medium', 'large', 'huge'].map(s => ({ label: s[0].toUpperCase() + s.slice(1), type: 'radio', checked: settings.size === s, click: () => setSize(s) })) },
+    { label: 'Climb on my windows', type: 'checkbox', checked: settings.climbWindows, click: m => { settings.climbWindows = m.checked; saveSettings(); send('settings', publicSettings()); if (m.checked) startWindowWatch(); else stopWindowWatch(); } },
     { label: 'Call him back to the taskbar', click: () => send('summon') },
     { type: 'separator' },
     { label: 'Choose Alcom model…', click: chooseModel },
@@ -427,14 +484,14 @@ ipcMain.on('notify', (_e, { title, body }) => {
 });
 ipcMain.handle('init', () => ({
   settings: publicSettings(),
-  workArea: screen.getPrimaryDisplay().workArea,
+  workArea: layout(),
   model: discoverModel(),
   state: readJSON(stateFile(), {}),
   abyssal: readAbyssal(),
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings'];
+  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -473,6 +530,12 @@ const EVENTS = {
   allDone: 'The keeper finished every quest for today. The seals hold tonight.',
   gameDive: 'The keeper started a dive in their Abyssal System game ({job}). {left} left. Watch over it.',
   gameSurfaced: 'The keeper surfaced from their Abyssal System dive. The Judge will review their proof.',
+  climbStart: 'You start climbing up the side of the keeper\'s {app} window.',
+  perch: 'You just climbed or jumped onto the top edge of the keeper\'s {app} window and look out over their desktop.',
+  floorGone: 'The {app} window you were standing on just vanished from under you (closed or minimized) and you fell. React.',
+  ride: 'The keeper is dragging the {app} window you are standing on around the screen, with you on top of it.',
+  sitDown: 'You sit down on {where} and let your legs dangle.',
+  jumpDown: 'You jump down from the top of the keeper\'s {app} window.',
 };
 const BANKED = ['poke', 'pokeAngry', 'pokeDiving', 'wake', 'pickedUp', 'dropped', 'thrown', 'chatOpen'];
 const MUSE_SEEDS = ['the Megalodon you guard', 'Livyatan, the toothed whale', 'the pressure of the trench', 'how bright the surface is',
@@ -630,11 +693,13 @@ app.whenReady().then(() => {
   if (settings.voice) setTimeout(() => ttsCall({ type: 'init' }), 4000);
   // start writing a stock of fresh reactions once the app has settled
   setTimeout(refill, 8000);
+  setTimeout(startWindowWatch, 3000);
 
   globalShortcut.register('Control+Alt+A', toggleVisible);
   globalShortcut.register('Control+Alt+C', showChat);
 });
 
 app.on('second-instance', showChat);
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('before-quit', () => { app.isQuitting = true; });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (winHelper) winHelper.kill(); });
 app.on('window-all-closed', () => app.quit());

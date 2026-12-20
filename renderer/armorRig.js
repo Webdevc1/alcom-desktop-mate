@@ -7,7 +7,7 @@ const NAMES = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', '
 
 export const hasMixamoRig = root => !!root.getObjectByName('mixamorigHips');
 
-function aim(b, child, dir) {
+export function aim(b, child, dir) {
   const p = new THREE.Vector3(), c = new THREE.Vector3(), bw = new THREE.Quaternion(), pw = new THREE.Quaternion();
   b.updateWorldMatrix(true, true); b.getWorldPosition(p); child.getWorldPosition(c);
   const q = new THREE.Quaternion().setFromUnitVectors(c.sub(p).normalize(), dir.clone().normalize());

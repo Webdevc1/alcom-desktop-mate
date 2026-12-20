@@ -46,6 +46,12 @@ export const LINES = {
   gameDive: ['I see your dive in the Abyssal System. {left} to go. Eyes down.'],
   gameSurfaced: ['You surfaced in the game. The Judge will look at your proof.'],
   greet: ['I have returned from the trench. Show me what you have done.'],
+  climbStart: ['Up we go.', 'This wall is nothing next to the trench.'],
+  perch: ['A fine view of your clutter.', 'Higher ground. Much better.'],
+  floorGone: ['WHERE DID MY FLOOR GO?', 'You closed it. With me on it.'],
+  ride: ['Steady! I am not cargo.', 'Where are we going?'],
+  sitDown: ['I will rest here a moment.', 'A good ledge for watching you work.'],
+  jumpDown: ['Down I go.', 'Mind the drop.'],
   noKey: 'I need a Claude API key to speak freely. Open the gear and give me one.',
 };
 
