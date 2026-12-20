@@ -39,10 +39,17 @@ export const LINES = {
   lateNight: ['It is past midnight. Sleep is also training. Go.', 'Late again. Tomorrow\'s you will pay for this.'],
 
   chatOpen: ['Speak.', 'I am listening.', 'Ask, surface-dweller.'],
+  wake: ['Hm? I was not asleep. I was listening to whales.', 'I was resting my eye. One of them.'],
+  snooze: ['Twenty. Not twenty-one.', 'Twenty minutes. I am counting.'],
+  questDone: ['{q}: done. {n} to go.'],
+  allDone: ['Every quest done. The seals hold tonight, Warden.'],
+  gameDive: ['I see your dive in the Abyssal System. {left} to go. Eyes down.'],
+  gameSurfaced: ['You surfaced in the game. The Judge will look at your proof.'],
+  greet: ['I have returned from the trench. Show me what you have done.'],
   noKey: 'I need a Claude API key to speak freely. Open the gear and give me one.',
 };
 
 export function pick(list, vars = {}) {
   const s = Array.isArray(list) ? list[Math.floor(Math.random() * list.length)] : list;
-  return s.replace(/\{(\w)\}/g, (_, k) => (vars[k] ?? ''));
+  return s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
 }

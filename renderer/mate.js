@@ -96,6 +96,20 @@ const VOICE_NAMES = {
 const voice = new Voice(bridge, alcom);
 let voiceWarned = false;
 voice.onError = err => { if (!voiceWarned) { voiceWarned = true; console.warn('voice:', err); } };
+// A fresh line written by Llama for this moment; the stock line only if Ollama isn't there.
+async function liveLine(kind, vars = {}, { wait = true, fallback } = {}) {
+  let text = null;
+  if (settings.liveLines !== false && bridge.line) {
+    const ask = bridge.line(kind, vars, context(), wait).catch(() => null);
+    text = await (wait ? Promise.race([ask, new Promise(r => setTimeout(() => r(null), 9000))]) : ask);
+  }
+  return text || fallback || pick(LINES[kind] || LINES.poke, vars);
+}
+async function sayLive(kind, vars, opts = {}) {
+  const text = await liveLine(kind, vars, { wait: opts.wait ?? true, fallback: opts.fallback });
+  say(text, opts);
+  return text;
+}
 function speak(text, over = {}) {
   if (!bridge.tts) return;
   voice.speak(text, { voice: over.voice || settings.ttsVoice || 'bm_george', effect: over.effect || settings.voiceEffect || 'abyss', speed: settings.voiceSpeed || 1 });
@@ -171,7 +185,7 @@ function pickUp() {
   canvas.classList.add('grabbing');
   me.mode = 'held'; me.oneShot = null; alcom.setFacing(0);
   mood('surprised', 1.5);
-  if (Math.random() < 0.6) say(pick(LINES.pickedUp), { ms: 2500 });
+  if (Math.random() < 0.6) sayLive('pickedUp', {}, { ms: 2500, wait: false });
 }
 function release(samples) {
   let vx = 0, vy = 0;
@@ -185,11 +199,11 @@ function release(samples) {
 }
 function poke() {
   lastInteraction = now();
-  if (me.mode === 'sleep') { me.mode = baseMode(); say('Hm? I was not asleep. I was listening to whales.', { expr: 'surprised' }); return; }
+  if (me.mode === 'sleep') { me.mode = baseMode(); sayLive('wake', {}, { expr: 'surprised', wait: false }); return; }
   const t = now(); pokes = pokes.filter(p => t - p < 4000); pokes.push(t);
-  if (diving()) { say(pick(LINES.pokeDiving), { expr: 'focused' }); oneShot('hop', 0.5); return; }
-  if (pokes.length >= 5) { say(pick(LINES.pokeAngry), { expr: 'breach' }); oneShot('defeated', 1.2); pokes = []; return; }
-  say(pick(LINES.poke), { expr: Math.random() < 0.5 ? 'happy' : 'surprised' });
+  if (diving()) { sayLive('pokeDiving', {}, { expr: 'focused', wait: false }); oneShot('hop', 0.5); return; }
+  if (pokes.length >= 5) { sayLive('pokeAngry', {}, { expr: 'breach', wait: false }); oneShot('defeated', 1.2); pokes = []; return; }
+  sayLive('poke', {}, { expr: Math.random() < 0.5 ? 'happy' : 'surprised', wait: false });
   oneShot(Math.random() < 0.3 && alcom.hasClip('wave') ? 'wave' : 'hop', 0.9);
   if (me.mode === 'walk') me.mode = 'idle';
   alcom.setFacing(0);
@@ -202,7 +216,7 @@ function startDive(minutes = settings.diveMinutes || 45) {
   state.diveNotes = {};
   saveState(); report();
   me.mode = 'dive'; alcom.setFacing(0);
-  say(pick(LINES.diveStart, { n: minutes }), { expr: 'focused' });
+  sayLive('diveStart', { n: minutes }, { expr: 'focused' });
   updateDiveUI();
 }
 function finishDive() {
@@ -214,7 +228,7 @@ function finishDive() {
   me.mode = 'idle';
   oneShot('victory', 1.6); mood('happy', 4);
   const n = state.dives[d];
-  say(pick(LINES.diveDone, { n }), { ms: 8000 });
+  sayLive('diveDone', { n }, { ms: 8000 });
   bridge.notify('Dive complete', `Dive ${n} today. Alcom approves.`);
   updateDiveUI();
 }
@@ -222,12 +236,13 @@ function quitDive() {
   if (!diving()) return;
   const d = today();
   state.quits = state.quits || {}; state.quits[d] = (state.quits[d] || 0) + 1;
+  const mins = Math.max(1, Math.round((now() - state.diveStart) / MIN));
   state.lastDiveEnd = now(); state.diveEnd = null; state.diveStart = null;
   if (state.diveFromGame) { state.doneGameDive = state.diveFromGame; state.diveFromGame = null; }
   saveState(); report();
   me.mode = 'idle';
   oneShot('defeated', 2.5);
-  say(pick(LINES.diveQuit), { expr: 'breach' });
+  sayLive('diveQuit', { m: mins }, { expr: 'breach' });
   updateDiveUI();
 }
 function updateDiveUI() {
@@ -244,8 +259,8 @@ function tickDive() {
   if (left <= 0) return finishDive();
   badge.textContent = `DIVE ${fmt(left)}`;
   state.diveNotes = state.diveNotes || {};
-  if (left < total / 2 && !state.diveNotes.half && total > 20 * MIN) { state.diveNotes.half = 1; say(pick(LINES.diveHalf), { expr: 'focused' }); }
-  if (left < 5 * MIN && !state.diveNotes.near && total > 10 * MIN) { state.diveNotes.near = 1; say(pick(LINES.diveNear), { expr: 'focused' }); }
+  if (left < total / 2 && !state.diveNotes.half && total > 20 * MIN) { state.diveNotes.half = 1; sayLive('diveHalf', {}, { expr: 'focused' }); }
+  if (left < 5 * MIN && !state.diveNotes.near && total > 10 * MIN) { state.diveNotes.near = 1; sayLive('diveNear', {}, { expr: 'focused' }); }
 }
 
 // ---------- quests (Abyssal System) ----------
@@ -271,11 +286,11 @@ function onAbyssal(next) {
     const finished = next.quests.filter(q => q.done && before.has(q.title));
     if (finished.length && !openQuests().length) {
       oneShot('victory', 1.6); mood('happy', 5);
-      say('Every quest done. The seals hold tonight, Warden.', { ms: 9000 });
+      sayLive('allDone', {}, { ms: 9000 });
       bridge.notify('All quests done', 'The seals hold tonight.');
     } else if (finished.length) {
       oneShot('hop', 0.9); mood('happy', 3);
-      say(`${finished.map(q => q.title).join(', ')}: done. ${openQuests().length} to go.`);
+      sayLive('questDone', { q: finished.map(q => q.title).join(', '), n: openQuests().length });
     }
   }
   // A dive started in the game shows up here too.
@@ -285,25 +300,25 @@ function onAbyssal(next) {
     if (end > now() && !g.pausedAt) {
       state.diveStart = g.start; state.diveEnd = end; state.lastDiveStart = g.start; state.diveFromGame = g.id; state.diveNotes = {};
       saveState(); report(); me.mode = 'dive'; alcom.setFacing(0); updateDiveUI();
-      say(`I see your dive in the Abyssal System. ${fmt(end - now())} to go. Eyes down.`, { expr: 'focused' });
+      sayLive('gameDive', { job: g.job || 'a quest', left: `${Math.round((end - now()) / MIN)} minutes` }, { expr: 'focused' });
     }
   } else if (!g && state.diveFromGame && diving()) {
     // finished or abandoned in the game; the game does the judging
     state.diveEnd = null; state.diveStart = null; state.lastDiveEnd = now(); state.diveFromGame = null;
     saveState(); report(); me.mode = 'idle'; updateDiveUI();
-    say('You surfaced in the game. The Judge will look at your proof.', { expr: 'normal' });
+    sayLive('gameSurfaced', {}, { expr: 'normal' });
   }
 }
 
 // ---------- nags ----------
-function checkNag() {
+async function checkNag() {
   if (diving() || me.mode === 'held' || !chat.classList.contains('hidden')) return;
   const hour = new Date().getHours();
   const [from, to] = settings.activeHours || [9, 23];
   if (hour >= 0 && hour < 5 && state.lateNight !== today()) {
     state.lateNight = today(); saveState();
     if (me.mode === 'sleep') me.mode = 'idle';
-    say(pick(LINES.lateNight), { expr: 'sad', ms: 8000 });
+    sayLive('lateNight', {}, { expr: 'sad', ms: 8000 });
     return;
   }
   if (hour < from || hour >= to) return;
@@ -315,15 +330,16 @@ function checkNag() {
   if (me.mode === 'sleep') me.mode = 'idle';
   const mins = Math.round((now() - lastWork) / MIN);
   const open = openQuests();
-  let text = pick(LINES.nag, { n: mins });
-  if (open.length) text += ' ' + pick(LINES.nagQuests, { q: open.slice(0, 3).map(q => q.title).join(', ') });
+  let fallback = pick(LINES.nag, { n: mins });
+  if (open.length) fallback += ' ' + pick(LINES.nagQuests, { q: open.slice(0, 3).map(q => q.title).join(', ') });
   me.mode = 'idle'; alcom.setFacing(0);
   oneShot(alcom.hasClip('pushups') ? 'pushups' : 'think', 4);
-  say(text, {
+  const text = await sayLive('nag', { m: mins, q: open.length ? open.map(q => q.title).join(', ') : 'none listed' }, {
+    fallback,
     expr: 'breach',
     buttons: [
       { label: 'Start dive', primary: true, onClick: () => startDive() },
-      { label: '20 more minutes', onClick: () => { state.snoozeUntil = now() + 20 * MIN; saveState(); say('Twenty. Not twenty-one.', { expr: 'angry' }); } },
+      { label: '20 more minutes', onClick: () => { state.snoozeUntil = now() + 20 * MIN; saveState(); sayLive('snooze', {}, { expr: 'angry' }); } },
     ],
   });
   bridge.notify('Alcom', text);
@@ -354,7 +370,7 @@ function openChat() {
   alcom.setFacing(0);
   chat.classList.remove('hidden');
   showSettings(false);
-  if (!log.children.length) addMsg('alcom', pick(LINES.chatOpen) + (diving() ? ` You have ${fmt(state.diveEnd - now())} left on this dive, by the way.` : ''));
+  if (!log.children.length) liveLine('chatOpen', {}, { wait: false }).then(t => { if (!log.children.length) addMsg('alcom', t + (diving() ? ` You have ${fmt(state.diveEnd - now())} left on this dive, by the way.` : '')); });
   const ready = settings.brain !== 'claude' || settings.hasKey;
   if (!ready) { addMsg('sys', LINES.noKey); showSettings(true); }
   place(); setIgnore(false); bridge.focus();
@@ -427,6 +443,8 @@ function showSettings(on) {
   $('form').classList.toggle('hidden', on);
   if (on) {
     $('voiceOn').checked = !!settings.voice;
+    $('liveOn').checked = settings.liveLines !== false;
+    $('museOn').checked = settings.speakMusings !== false;
     if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
     $('voiceSelect').value = settings.ttsVoice || 'bm_george';
     $('effectSelect').value = settings.voiceEffect || 'abyss';
@@ -447,6 +465,8 @@ $('saveSettings').onclick = async () => {
   settings = await bridge.saveSettings({
     brain: $('brainSelect').value,
     voice: $('voiceOn').checked,
+    liveLines: $('liveOn').checked,
+    speakMusings: $('museOn').checked,
     ttsVoice: $('voiceSelect').value,
     voiceEffect: $('effectSelect').value,
     ollamaModel: $('ollamaModel').value || '',
@@ -486,6 +506,7 @@ $('pickModel').onclick = () => bridge.chooseModel();
 $('pickSave').onclick = () => bridge.chooseAbyssal();
 
 // ---------- the brain ----------
+let nextMuseAt = Date.now() + 45000;
 function decide() {
   const t = now();
   if (me.mode !== 'idle' || t < me.until || !chat.classList.contains('hidden')) return;
@@ -498,8 +519,13 @@ function decide() {
     me.target = target; me.mode = 'walk';
     return;
   }
-  if (r < 0.7 && bubble.classList.contains('hidden')) say(pick(LINES.musing), { silent: true });
-  else if (r < 0.8) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
+  if (t > nextMuseAt && bubble.classList.contains('hidden')) {
+    // an idle thought every few minutes, written fresh for this moment
+    nextMuseAt = t + rand(2 * MIN, 4 * MIN);
+    const muse = settings.liveLines !== false && bridge.muse ? bridge.muse(context()).catch(() => null) : Promise.resolve(null);
+    muse.then(line => { if (bubble.classList.contains('hidden') && me.mode !== 'held' && chat.classList.contains('hidden')) say(line || pick(LINES.musing), { silent: settings.speakMusings === false }); });
+  }
+  else if (r < 0.75) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
   alcom.setFacing(0);
   me.until = t + rand(4000, 9000);
 }
@@ -535,8 +561,8 @@ function frame(t) {
           me.mode = baseMode();
           oneShot('land', 0.35);
           if (!greeted) greet();
-          else if (me.wasThrown) say(pick(LINES.thrown), { expr: 'angry' });
-          else if (Math.random() < 0.5) say(pick(LINES.dropped), { expr: 'sad', ms: 2600 });
+          else if (me.wasThrown) sayLive('thrown', {}, { expr: 'angry', wait: false });
+          else if (Math.random() < 0.5) sayLive('dropped', {}, { expr: 'sad', ms: 2600, wait: false });
           me.wasThrown = false;
           me.until = now() + rand(2500, 5000);
         }
@@ -562,7 +588,8 @@ function greet() {
   const h = new Date().getHours();
   const list = h < 5 ? LINES.greetNight : h < 12 ? LINES.greetMorning : h < 18 ? LINES.greetDay : h < 23 ? LINES.greetEvening : LINES.greetNight;
   setTimeout(() => {
-    say(pick(list), { expr: 'happy' });
+    const tod = h < 5 ? 'late night' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : h < 23 ? 'evening' : 'late night';
+    sayLive('greet', { tod }, { expr: 'happy', fallback: pick(list) });
     if (diving()) setTimeout(() => say(`Your dive is still running. ${fmt(state.diveEnd - now())} left.`, { expr: 'focused' }), 5000);
   }, 400);
 }
@@ -605,6 +632,7 @@ addEventListener('resize', () => { W = innerWidth; H = innerHeight; place(); });
   setInterval(tickDive, 1000);
   setInterval(checkNag, 30000);
   setInterval(refreshAbyssal, 3 * MIN);
+  if (bridge.lineContext) { bridge.lineContext(context()); setInterval(() => bridge.lineContext(context()), MIN); }
   window.__mate = { me, alcom, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
 })();
 

@@ -37,6 +37,11 @@ Open the chat (double-click him or `Ctrl+Alt+C`). Pick his brain under the gear 
 
 He knows the time, whether you're diving, today's dive count and your quests.
 
+## His own words
+
+Everything Alcom says, from pokes and throws to nags, dive lines, quest cheers, greetings and idle thoughts, is written fresh by your Ollama model for that moment. He knows the time, your dive and your quests, and he avoids repeating himself. Quick reactions come from a small stock of fresh lines he keeps ready, so he answers instantly. He has an idle thought every 2 to 4 minutes. If Ollama isn't running, he falls back to his built-in lines.
+Gear → **Voice**: "Write fresh lines with Ollama" and "Speak his idle thoughts too" switch these off.
+
 ## His voice
 
 Alcom speaks with **Kokoro**, a small open voice model that runs on your CPU, so it's free, offline and private. The first time he speaks he downloads it (90 MB, once) into `models\voice\`.
