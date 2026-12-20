@@ -24,9 +24,18 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 
 **Sleep:** leave him alone for 20 minutes and he dozes off. Poke him to wake him.
 
-## Talking to him (Claude)
+## Talking to him
 
-Open the chat, click the gear, and paste a Claude API key from console.anthropic.com. The key is encrypted with Windows' own protection and only ever sent to Anthropic. The default model is `claude-sonnet-5-5`, and you can change it in the same panel. He knows the time, whether you're diving, today's dive count and your quests.
+Open the chat (double-click him or `Ctrl+Alt+C`). Pick his brain under the gear icon:
+
+- **Ollama (default, free):** runs on your own GPU, so nothing leaves your PC.
+  1. Install Ollama from ollama.com.
+  2. Open a terminal and run `ollama pull llama3.1:8b` (about 5 GB, once).
+  3. In Alcom's gear menu press **Refresh**, pick the model, and save.
+  The first message after a restart takes 10 to 30 seconds while the model loads, and after that it's quick.
+- **Claude API:** smartest, but needs a key from console.anthropic.com, billed separately. The key is stored encrypted on this PC.
+
+He knows the time, whether you're diving, today's dive count and your quests.
 
 ## His body
 

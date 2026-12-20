@@ -38,7 +38,20 @@
     <div id="log" aria-live="polite"></div>
 
     <div id="settingsView" class="hidden">
-      <h3>Claude</h3>
+      <h3>Brain</h3>
+      <label>Who Alcom thinks with
+        <select id="brainSelect">
+          <option value="ollama">Ollama: free, runs on this PC</option>
+          <option value="claude">Claude API: smartest, needs a key</option>
+        </select>
+      </label>
+      <div id="ollamaBox">
+        <label>Ollama model
+          <div class="row"><select id="ollamaModel"></select><button id="ollamaRefresh" type="button" title="Check again">Refresh</button></div>
+        </label>
+        <p class="hint" id="ollamaHint"></p>
+      </div>
+      <div id="claudeBox">
       <label>API key
         <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
       </label>
@@ -46,6 +59,7 @@
       <label>Model
         <input id="modelInput" type="text" spellcheck="false">
       </label>
+      </div>
       <h3>Dives</h3>
       <div class="row">
         <label>Dive length (min)<input id="diveInput" type="number" min="5" max="180" step="5"></label>
