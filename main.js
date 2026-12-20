@@ -336,7 +336,7 @@ function buildMenu() {
     { type: 'separator' },
     { label: 'Walk around', type: 'checkbox', checked: settings.walking, click: m => { settings.walking = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Speak lines out loud', type: 'checkbox', checked: settings.voice, click: m => { settings.voice = m.checked; saveSettings(); send('settings', publicSettings()); } },
-    { label: 'Size', submenu: ['small', 'medium', 'large'].map(s => ({ label: s[0].toUpperCase() + s.slice(1), type: 'radio', checked: settings.size === s, click: () => setSize(s) })) },
+    { label: 'Size', submenu: ['small', 'medium', 'large', 'huge'].map(s => ({ label: s[0].toUpperCase() + s.slice(1), type: 'radio', checked: settings.size === s, click: () => setSize(s) })) },
     { label: 'Call him back to the taskbar', click: () => send('summon') },
     { type: 'separator' },
     { label: 'Choose Alcom model…', click: chooseModel },
