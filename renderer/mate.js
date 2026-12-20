@@ -5,7 +5,7 @@ import { LINES, pick } from './lines.js';
 
 const bridge = window.alcomBridge || devBridge();
 const $ = id => document.getElementById(id);
-const SIZES = { small: [150, 195], medium: [200, 260], large: [260, 338] };
+const SIZES = { small: [230, 300], medium: [320, 416], large: [420, 546], huge: [540, 702] };
 const GRAVITY = 2600;           // px/s²
 const MIN = 60000;
 
