@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('alcomBridge', {
   setKey: key => ipcRenderer.invoke('set-key', key),
   ask: (messages, context) => ipcRenderer.invoke('ask', { messages, context }),
   ollamaModels: () => ipcRenderer.invoke('ollama-models'),
+  tts: (text, voice, speed) => ipcRenderer.invoke('tts', { text, voice, speed }),
+  ttsStatus: () => ipcRenderer.invoke('tts-status'),
   abyssal: () => ipcRenderer.invoke('abyssal'),
   chooseModel: () => ipcRenderer.invoke('choose-model'),
   chooseAbyssal: () => ipcRenderer.invoke('choose-abyssal'),

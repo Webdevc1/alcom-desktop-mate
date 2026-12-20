@@ -4,7 +4,7 @@
 
 const {
   app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, Notification,
-  globalShortcut, dialog, protocol, net, safeStorage, shell,
+  globalShortcut, dialog, protocol, net, safeStorage, shell, utilityProcess,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -38,7 +38,10 @@ const DEFAULTS = {
   modelPath: null,          // a .glb file or a folder of .glb files
   size: 'medium',           // small | medium | large
   walking: true,
-  voice: false,
+  voice: true,              // speak out loud
+  ttsVoice: 'bm_george',
+  voiceEffect: 'abyss',     // none | deep | abyss
+  voiceSpeed: 1.0,
   nagMinutes: 90,           // nag if no dive started for this long
   activeHours: [9, 23],     // nags only between these hours
   diveMinutes: 45,
@@ -61,6 +64,8 @@ function writeJSON(file, data) {
 let settings = null;
 function loadSettings() {
   settings = { ...DEFAULTS, ...readJSON(settingsFile(), {}) };
+  // the old robotic voice was off by default; the new one starts on
+  if (!settings.voiceV2) { settings.voice = true; settings.voiceV2 = true; saveSettings(); }
 }
 function saveSettings() { writeJSON(settingsFile(), settings); }
 function publicSettings() {
@@ -427,7 +432,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl'];
+  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -435,6 +440,39 @@ ipcMain.handle('save-settings', (_e, patch) => {
 ipcMain.handle('set-key', (_e, key) => { setKey(key); return publicSettings(); });
 ipcMain.handle('ask', (_e, { messages, context }) => settings.brain === 'claude' ? askClaude(messages, context) : askOllama(messages, context));
 ipcMain.handle('ollama-models', () => ollamaModels());
+ipcMain.handle('tts', (_e, { text, voice, speed }) => ttsCall({ type: 'speak', text, voice, speed }));
+ipcMain.handle('tts-status', () => ttsCall({ type: 'status' }));
+
+// ---------- voice (separate process, see tts-worker.js) ----------
+let ttsProc = null, ttsSeq = 0;
+const ttsWaiting = new Map();
+function ttsWorker() {
+  if (ttsProc) return ttsProc;
+  ttsProc = utilityProcess.fork(path.join(APP_DIR, 'tts-worker.js'), [], { serviceName: 'Alcom voice' });
+  ttsProc.on('message', m => {
+    if (m.progress !== undefined) { send('tts-progress', m.progress); return; }
+    const w = ttsWaiting.get(m.id); if (!w) return;
+    ttsWaiting.delete(m.id);
+    if (m.audio64) {
+      const buf = Buffer.from(m.audio64, 'base64');
+      m = { audio: new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4), sampleRate: m.sampleRate };
+    }
+    w(m);
+  });
+  ttsProc.on('exit', () => {
+    ttsProc = null;
+    for (const w of ttsWaiting.values()) w({ error: 'voice process stopped' });
+    ttsWaiting.clear();
+  });
+  return ttsProc;
+}
+function ttsCall(msg) {
+  return new Promise(resolve => {
+    const id = ++ttsSeq;
+    ttsWaiting.set(id, resolve);
+    try { ttsWorker().postMessage({ ...msg, id }); } catch (e) { ttsWaiting.delete(id); resolve({ error: e.message }); }
+  });
+}
 ipcMain.handle('abyssal', () => readAbyssal());
 ipcMain.handle('choose-model', () => chooseModel());
 ipcMain.handle('choose-abyssal', () => chooseAbyssal());
@@ -463,6 +501,9 @@ app.whenReady().then(() => {
   pollAbyssal.day = localDate();
   try { const f = abyssalExportPath(); lastAbyssalStamp = f ? String(fs.statSync(f).mtimeMs) : ''; } catch { }
   setInterval(pollAbyssal, 15000);
+
+  // load the voice model in the background so his first line isn't slow
+  if (settings.voice) setTimeout(() => ttsCall({ type: 'init' }), 4000);
 
   globalShortcut.register('Control+Alt+A', toggleVisible);
   globalShortcut.register('Control+Alt+C', showChat);

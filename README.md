@@ -37,6 +37,12 @@ Open the chat (double-click him or `Ctrl+Alt+C`). Pick his brain under the gear 
 
 He knows the time, whether you're diving, today's dive count and your quests.
 
+## His voice
+
+Alcom speaks with **Kokoro**, a small open voice model that runs on your CPU, so it's free, offline and private. The first time he speaks he downloads it (90 MB, once) into `models\voice\`.
+Gear → **Voice**: turn speech on or off, pick one of 12 male voices (George is the default), and pick an effect: **Abyss** (deeper, echoing, like he's talking from the trench), **Deep**, or **Plain**. Press **Hear him** to test. His mouth on the eye screen moves with his voice.
+He speaks chat replies, nags, dive lines and reactions. His random musings stay silent so he isn't chatty all day.
+
 ## His body
 
 Alcom is **Alcom_v4.vrm**, copied from Warudo's Characters folder into `models\`, with his own expressions on the eye screen (happy, angry, sad, surprised, breach, focused, blinking, talking). His animations (idle, walk, typing, victory, defeated, push-ups) come from the Abyssal System's `anims.glb`, also in `models\`.

@@ -2,6 +2,7 @@
 
 import { Alcom } from './alcom.js';
 import { LINES, pick } from './lines.js';
+import { Voice } from './voice.js';
 
 const bridge = window.alcomBridge || devBridge();
 const $ = id => document.getElementById(id);
@@ -86,8 +87,21 @@ function place() {
 }
 
 // ---------- speech ----------
+const VOICE_NAMES = {
+  bm_george: 'George (British, deep)', bm_lewis: 'Lewis (British, gravelly)', bm_fable: 'Fable (British, storyteller)',
+  bm_daniel: 'Daniel (British, calm)', am_fenrir: 'Fenrir (American, rough)', am_michael: 'Michael (American, warm)',
+  am_onyx: 'Onyx (American, low)', am_puck: 'Puck (American, lively)', am_echo: 'Echo (American)',
+  am_eric: 'Eric (American)', am_liam: 'Liam (American)', am_adam: 'Adam (American)',
+};
+const voice = new Voice(bridge, alcom);
+let voiceWarned = false;
+voice.onError = err => { if (!voiceWarned) { voiceWarned = true; console.warn('voice:', err); } };
+function speak(text, over = {}) {
+  if (!bridge.tts) return;
+  voice.speak(text, { voice: over.voice || settings.ttsVoice || 'bm_george', effect: over.effect || settings.voiceEffect || 'abyss', speed: settings.voiceSpeed || 1 });
+}
 let bubbleTimer = 0, typeTimer = 0;
-function say(text, { ms, buttons, expr, holdMs } = {}) {
+function say(text, { ms, buttons, expr, holdMs, silent } = {}) {
   clearTimeout(bubbleTimer); clearInterval(typeTimer);
   const t = bubble.querySelector('.text'), b = bubble.querySelector('.btns');
   bubble.classList.toggle('breach', expr === 'breach' || expr === 'angry');
@@ -102,13 +116,10 @@ function say(text, { ms, buttons, expr, holdMs } = {}) {
   if (expr) mood(expr, Math.max(2.5, text.length / 18));
   let i = 0;
   typeTimer = setInterval(() => { t.textContent = text.slice(0, ++i); place(); if (i >= text.length) clearInterval(typeTimer); }, 22);
-  alcom.talk(text.length * 22 + 150);
-  const dur = holdMs ?? (buttons?.length ? 25000 : ms ?? clamp(2600 + text.length * 50, 3200, 9500));
+  const spoken = settings.voice && !silent;
+  if (spoken) speak(text); else alcom.talk(text.length * 22 + 150);
+  const dur = holdMs ?? (buttons?.length ? 25000 : (ms ?? clamp(2600 + text.length * 50, 3200, 9500)) + (spoken ? 2500 : 0));
   bubbleTimer = setTimeout(hideBubble, dur);
-  if (settings.voice && 'speechSynthesis' in window) {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text); u.pitch = 0.6; u.rate = 0.95; speechSynthesis.speak(u);
-  }
   place();
 }
 function hideBubble() { clearTimeout(bubbleTimer); clearInterval(typeTimer); bubble.classList.add('hidden'); }
@@ -389,12 +400,8 @@ async function sendChat(text) {
   history.push({ role: 'assistant', content: res.text });
   if (history.length > 30) history = history.slice(-30);
   addMsg('alcom', res.text);
-  alcom.talk(Math.min(4000, res.text.length * 25));
   mood('happy', 1.5);
-  if (settings.voice && 'speechSynthesis' in window) {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(res.text.replace(/```[\s\S]*?```/g, ' (code) ')); u.pitch = 0.6; u.rate = 0.95; speechSynthesis.speak(u);
-  }
+  if (settings.voice) speak(res.text); else alcom.talk(Math.min(4000, res.text.length * 25));
 }
 
 $('form').addEventListener('submit', e => { e.preventDefault(); const v = input.value; input.value = ''; autosize(); sendChat(v); });
@@ -419,6 +426,10 @@ function showSettings(on) {
   document.querySelector('.actions').classList.toggle('hidden', on);
   $('form').classList.toggle('hidden', on);
   if (on) {
+    $('voiceOn').checked = !!settings.voice;
+    if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
+    $('voiceSelect').value = settings.ttsVoice || 'bm_george';
+    $('effectSelect').value = settings.voiceEffect || 'abyss';
     $('brainSelect').value = settings.brain || 'ollama';
     showBrainBox();
     loadOllamaModels();
@@ -435,6 +446,9 @@ $('saveSettings').onclick = async () => {
   if (key) settings = await bridge.setKey(key);
   settings = await bridge.saveSettings({
     brain: $('brainSelect').value,
+    voice: $('voiceOn').checked,
+    ttsVoice: $('voiceSelect').value,
+    voiceEffect: $('effectSelect').value,
     ollamaModel: $('ollamaModel').value || '',
     claudeModel: $('modelInput').value.trim() || 'claude-sonnet-5-5',
     diveMinutes: clamp(+$('diveInput').value || 45, 5, 180),
@@ -462,6 +476,11 @@ async function loadOllamaModels() {
   hint.textContent = `Ollama is running with ${r.models.length} model${r.models.length > 1 ? 's' : ''}. Free, and nothing leaves this PC.`;
 }
 $('brainSelect').onchange = showBrainBox;
+$('voiceTest').onclick = () => {
+  $('voiceHint').textContent = 'Synthesizing… the very first line takes a few seconds.';
+  speak('I am Alcom, warden of the deep. You will hear me when you slack off.', { voice: $('voiceSelect').value, effect: $('effectSelect').value });
+  setTimeout(() => { if (/Synthesizing/.test($('voiceHint').textContent)) $('voiceHint').textContent = 'Runs on this PC. Nothing is sent anywhere.'; }, 8000);
+};
 $('ollamaRefresh').onclick = loadOllamaModels;
 $('pickModel').onclick = () => bridge.chooseModel();
 $('pickSave').onclick = () => bridge.chooseAbyssal();
@@ -479,7 +498,7 @@ function decide() {
     me.target = target; me.mode = 'walk';
     return;
   }
-  if (r < 0.7 && bubble.classList.contains('hidden')) say(pick(LINES.musing));
+  if (r < 0.7 && bubble.classList.contains('hidden')) say(pick(LINES.musing), { silent: true });
   else if (r < 0.8) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
   alcom.setFacing(0);
   me.until = t + rand(4000, 9000);
@@ -531,6 +550,7 @@ function frame(t) {
   if (!me.moodUntil && alcom.expression !== baseExpr()) alcom.setExpression(baseExpr());
 
   decide();
+  voice.tick();
   alcom.update(dt);
   place();
   requestAnimationFrame(frame);
@@ -558,6 +578,12 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
     case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old shell.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'There. That is more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
     case 'abyssal': onAbyssal(payload); break;
+    case 'tts-progress': {
+      const pct = Math.round(payload * 100);
+      $('voiceHint').textContent = pct < 100 ? `Downloading his voice, ${pct}% (once, 90 MB)…` : 'Voice ready.';
+      if (pct < 100 && !state.voiceDlNoted) { state.voiceDlNoted = true; say('Give me a moment. I am fetching my voice from the deep.', { silent: true }); }
+      break;
+    }
   }
 });
 bridge.onWorkArea(a => { W = a.width; H = a.height; place(); });
