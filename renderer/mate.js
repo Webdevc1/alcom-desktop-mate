@@ -155,13 +155,60 @@ document.addEventListener('mousemove', e => {
 
 // ---------- drag, throw, poke ----------
 let press = null, pokes = [];
+// ---------- spinning: scroll over him, or Shift + drag sideways ----------
+const canSpin = () => !['climb', 'mantle', 'held', 'fall'].includes(me.mode);
+let spinTotal = [], spinSaid = 0, dizzySaid = 0;
+function addSpin(v) {
+  if (!canSpin()) return;
+  lastInteraction = now();
+  if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
+  if (me.mode === 'sleep') me.mode = baseMode();
+  alcom.spinVel = clamp(alcom.spinVel + v, -45, 45);
+}
+// count how far he's been spun in the last few seconds; too much and he gets dizzy
+function trackSpin(dt) {
+  const t = now();
+  const sp = alcom.spin || 0;
+  spinTotal.push({ t, a: Math.abs(sp - (trackSpin.last ?? sp)) });
+  trackSpin.last = sp;
+  while (spinTotal.length && t - spinTotal[0].t > 3500) spinTotal.shift();
+  const turns = spinTotal.reduce((s, x) => s + x.a, 0) / (Math.PI * 2);
+  if (turns > 6 && t - dizzySaid > 12000) {
+    dizzySaid = t; spinSaid = t;
+    alcom.dizzyUntil = performance.now() + 5000;
+    mood('surprised', 5);
+    sayLive('dizzy', { n: Math.round(turns) }, { expr: 'surprised', timeout: 4000, fallback: pick(LINES.dizzy) });
+  } else if (turns > 1.5 && t - spinSaid > 20000 && Math.random() < 0.02) {
+    spinSaid = t;
+    sayLive('spin', {}, { timeout: 4000, fallback: pick(LINES.spin) });
+  }
+}
+canvas.addEventListener('wheel', e => {
+  if (!overAlcom(e.clientX, e.clientY)) return;
+  e.preventDefault();
+  addSpin(-(e.deltaY || e.deltaX) * 0.025);
+}, { passive: false });
+
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0 || !overAlcom(e.clientX, e.clientY)) return;
   canvas.setPointerCapture(e.pointerId);
+  if (e.shiftKey && canSpin()) {
+    press = { spin: true, x: e.clientX, lastX: e.clientX, lastT: performance.now(), vel: 0 };
+    alcom.spinHeld = true; alcom.spinVel = 0;
+    return;
+  }
   press = { x: e.clientX, y: e.clientY, moved: false, offX: me.x - e.clientX, offY: (H - me.y) - e.clientY, samples: [] };
 });
 canvas.addEventListener('pointermove', e => {
   if (!press) return;
+  if (press.spin) {
+    const tNow = performance.now(), dx = e.clientX - press.lastX, dt = Math.max(1, tNow - press.lastT) / 1000;
+    alcom.spin += dx * 0.025;
+    press.vel = press.vel * 0.6 + (dx * 0.025 / dt) * 0.4;
+    press.lastX = e.clientX; press.lastT = tNow;
+    lastInteraction = now();
+    return;
+  }
   if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) {
     press.moved = true; pickUp();
   }
@@ -176,6 +223,7 @@ canvas.addEventListener('pointerup', e => {
   if (!press) return;
   const p = press; press = null;
   canvas.classList.remove('grabbing');
+  if (p.spin) { alcom.spinHeld = false; alcom.spinVel = clamp(p.vel, -45, 45); setIgnore(!overAlcom(e.clientX, e.clientY)); return; }
   if (p.moved) release(p.samples); else poke();
   setIgnore(!overAlcom(e.clientX, e.clientY));
 });
@@ -751,6 +799,9 @@ function frame(t) {
       break;
     }
   }
+  trackSpin(dt);
+  // arms fly out while he's spinning fast
+  if (Math.abs(alcom.spinVel || 0) > 7 && canSpin()) { me.oneShot = 'fall'; me.oneShotUntil = now() + 300; }
   if (me.oneShot && now() > me.oneShotUntil) me.oneShot = null;
   alcom.setPose(me.oneShot || basePose());
   if (me.moodUntil && now() > me.moodUntil) { me.moodUntil = 0; alcom.setExpression(baseExpr()); }

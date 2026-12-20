@@ -52,6 +52,8 @@ export const LINES = {
   ride: ['Steady! I am not cargo.', 'Where are we going?'],
   sitDown: ['I will rest here a moment.', 'A good ledge for watching you work.'],
   jumpDown: ['Down I go.', 'Mind the drop.'],
+  spin: ['I am not a top.', 'Wheee. No. I mean: stop.'],
+  dizzy: ['The trench is... spinning. Why are there two of you?', 'Stop. I am going to be sick on your taskbar.'],
   noKey: 'I need a Claude API key to speak freely. Open the gear and give me one.',
 };
 

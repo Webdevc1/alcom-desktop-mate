@@ -356,7 +356,19 @@ export class Alcom {
 
     // facing (side-on to the wall while climbing)
     const target = this.facing * (pose === 'climb' ? 1.45 : 1.15);
-    this.turn.rotation.y += (target - this.turn.rotation.y) * Math.min(1, dt * 8);
+    this.faceAngle = (this.faceAngle || 0) + (target - (this.faceAngle || 0)) * Math.min(1, dt * 8);
+    // spinning: momentum with friction, then he turns back to face you
+    this.spin = this.spin || 0; this.spinVel = this.spinVel || 0;
+    if (!this.spinHeld) {
+      this.spin += this.spinVel * dt;
+      this.spinVel *= Math.exp(-1.1 * dt);
+      if (Math.abs(this.spinVel) < 0.6) {
+        this.spinVel = 0;
+        const home = Math.round(this.spin / (Math.PI * 2)) * Math.PI * 2;
+        this.spin += (home - this.spin) * Math.min(1, dt * 2.5);
+      }
+    }
+    this.turn.rotation.y = this.faceAngle + this.spin;
 
     // shared root motion (works for both the model and the stand-in)
     const m = this.motion;
@@ -373,6 +385,7 @@ export class Alcom {
     if (pose === 'climb') y = Math.abs(Math.sin(t * 5)) * 0.03;
     m.position.y = y; m.rotation.z = rz; m.rotation.x = rx;
     m.scale.set(1 + (1 - sy) * 0.5, sy, 1 + (1 - sy) * 0.5);
+    if (this.dizzyUntil > performance.now()) { m.rotation.z += Math.sin(t * 6) * 0.1; m.rotation.x += Math.sin(t * 4.3) * 0.05; }
 
     if (this.rig?.bind) this.poseBones(pose, t);
     if (this.parts) this.animatePlaceholder(dt);
