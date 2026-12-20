@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alcom</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "../node_modules/three/build/three.module.js",
+  "three/addons/": "../node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+  <div id="mate">
+    <div id="badge" class="ui hidden" title="Dive in progress — click to talk"></div>
+    <canvas id="alcom"></canvas>
+  </div>
+
+  <div id="bubble" class="ui hidden">
+    <div class="text"></div>
+    <div class="btns"></div>
+  </div>
+
+  <section id="chat" class="ui hidden" aria-label="Talk to Alcom">
+    <header>
+      <div class="title"><b>ALCOM</b><span>warden of the deep</span></div>
+      <div id="questInfo" class="questinfo"></div>
+      <button id="gear" class="icon" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M19.4 13a7.7 7.7 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.7 7.7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.3 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+      </button>
+      <button id="close" class="icon" title="Close (Esc)" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <div id="log" aria-live="polite"></div>
+
+    <div id="settingsView" class="hidden">
+      <h3>Claude</h3>
+      <label>API key
+        <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+      </label>
+      <p class="hint" id="keyHint">Stored encrypted on this PC and only sent to Anthropic.</p>
+      <label>Model
+        <input id="modelInput" type="text" spellcheck="false">
+      </label>
+      <h3>Dives</h3>
+      <div class="row">
+        <label>Dive length (min)<input id="diveInput" type="number" min="5" max="180" step="5"></label>
+        <label>Nag after (min)<input id="nagInput" type="number" min="15" max="600" step="15"></label>
+      </div>
+      <h3>Alcom</h3>
+      <div class="row btnrow">
+        <button id="pickModel" type="button">Choose his model…</button>
+        <button id="pickSave" type="button">Link Abyssal save…</button>
+      </div>
+      <p class="hint" id="modelHint"></p>
+      <div class="row end"><button id="saveSettings" class="primary" type="button">Save</button></div>
+    </div>
+
+    <div class="actions">
+      <button id="diveBtn" type="button">Start dive</button>
+      <button id="questBtn" type="button">Quests</button>
+    </div>
+    <form id="form" autocomplete="off">
+      <textarea id="input" rows="1" placeholder="Talk to Alcom…"></textarea>
+      <button type="submit" class="primary" aria-label="Send">
+        <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 20.5 21 12 3 3.5l2.8 7.2L15 12l-9.2 1.3z"/></svg>
+      </button>
+    </form>
+  </section>
+
+  <script type="module" src="mate.js"></script>
+</body>
+</html>

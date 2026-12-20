@@ -1,0 +1,16 @@
+{
+  "name": "alcom-mate",
+  "version": "0.1.0",
+  "description": "Alcom, the deep-ocean warden, living on your desktop",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
