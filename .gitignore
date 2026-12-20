@@ -1,0 +1,10 @@
+# installed packages (run.bat installs them)
+node_modules/
+# logs: they contain your window titles
+logs/
+*.log
+# Alcom's own VRM is not redistributable: put your model in models/ yourself
+*.vrm
+# the Kokoro voice model (92 MB) downloads itself the first time he speaks
+models/voice/*.onnx
+models/voice/*.part

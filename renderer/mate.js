@@ -1,0 +1,571 @@
+// Alcom's brain: where he is, what he's doing, what he says.
+
+import { Alcom } from './alcom.js';
+import { LINES, pick } from './lines.js';
+
+const bridge = window.alcomBridge || devBridge();
+const $ = id => document.getElementById(id);
+const SIZES = { small: [150, 195], medium: [200, 260], large: [260, 338] };
+const GRAVITY = 2600;           // px/s²
+const MIN = 60000;
+
+const mateEl = $('mate'), canvas = $('alcom'), badge = $('badge'), bubble = $('bubble'), chat = $('chat');
+const alcom = new Alcom(canvas);
+
+let W = innerWidth, H = innerHeight;
+let settings = {}, state = {}, abyssal = { linked: false }, modelInfo = null;
+let size = SIZES.medium;
+const appStart = Date.now();
+let lastInteraction = Date.now();
+
+const me = {
+  x: W - 240, y: 0, vx: 0, vy: 0,
+  mode: 'idle',               // idle | walk | held | fall | dive | sleep
+  target: 0, until: 0,
+  oneShot: null, oneShotUntil: 0,
+  moodUntil: 0,
+  wasThrown: false,
+};
+
+// ---------- helpers ----------
+const now = () => Date.now();
+const today = () => new Date().toISOString().slice(0, 10);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const diving = () => !!(state.diveEnd && state.diveEnd > now());
+const fmt = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+function saveState() { bridge.saveState(state); }
+function report() { bridge.reportState({ diving: diving(), walking: settings.walking }); }
+
+function baseMode() { return diving() ? 'dive' : 'idle'; }
+function basePose() {
+  return { idle: 'idle', walk: 'walk', held: 'held', fall: 'fall', dive: 'typing', sleep: 'sleep' }[me.mode] || 'idle';
+}
+function baseExpr() { return me.mode === 'sleep' ? 'sleep' : diving() ? 'focused' : 'normal'; }
+
+function oneShot(kind, secs) {
+  const clipLen = alcom.clips[kind]?.duration;
+  me.oneShot = kind; me.oneShotUntil = now() + 1000 * (clipLen && ['victory', 'defeated', 'wave'].includes(kind) ? Math.min(clipLen, 6) : secs);
+  alcom.setPose(kind, true);
+}
+function mood(expr, secs = 2.5) { alcom.setExpression(expr); me.moodUntil = now() + secs * 1000; }
+
+// ---------- sizing & layout ----------
+function applySize() {
+  size = SIZES[settings.size] || SIZES.medium;
+  alcom.resize(size[0], size[1]);
+  place();
+}
+
+function place() {
+  const [w, h] = size;
+  me.x = clamp(me.x, w * 0.35, W - w * 0.35);
+  const feet = alcom.feetOffsetPx();
+  const left = me.x - w / 2;
+  const top = H - me.y - h + feet;
+  mateEl.style.transform = `translate(${left}px, ${top}px)`;
+  const headTop = top + h - alcom.headPx();
+  badge.style.top = (h - alcom.headPx() - 30) + 'px';
+
+  if (!bubble.classList.contains('hidden')) {
+    const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+    let bx = clamp(me.x - bw / 2, 8, W - bw - 8);
+    let by = headTop - bh - (diving() ? 40 : 12);
+    if (by < 8) by = 8;
+    bubble.style.transform = `translate(${bx}px, ${by}px)`;
+    bubble.style.setProperty('--tail', clamp(me.x - bx, 16, bw - 16) + 'px');
+  }
+  if (!chat.classList.contains('hidden')) {
+    const cw = chat.offsetWidth, ch = chat.offsetHeight;
+    const right = me.x < W / 2;
+    let cx = right ? me.x + w * 0.38 : me.x - w * 0.38 - cw;
+    cx = clamp(cx, 8, W - cw - 8);
+    const cy = clamp(H - ch - 14, 8, H - ch - 8);
+    chat.style.transform = `translate(${cx}px, ${cy}px)`;
+  }
+}
+
+// ---------- speech ----------
+let bubbleTimer = 0, typeTimer = 0;
+function say(text, { ms, buttons, expr, holdMs } = {}) {
+  clearTimeout(bubbleTimer); clearInterval(typeTimer);
+  const t = bubble.querySelector('.text'), b = bubble.querySelector('.btns');
+  bubble.classList.toggle('breach', expr === 'breach' || expr === 'angry');
+  t.textContent = ''; b.innerHTML = '';
+  for (const btn of buttons || []) {
+    const el = document.createElement('button');
+    el.textContent = btn.label; if (btn.primary) el.className = 'primary';
+    el.onclick = () => { hideBubble(); btn.onClick(); };
+    b.appendChild(el);
+  }
+  bubble.classList.remove('hidden');
+  if (expr) mood(expr, Math.max(2.5, text.length / 18));
+  let i = 0;
+  typeTimer = setInterval(() => { t.textContent = text.slice(0, ++i); place(); if (i >= text.length) clearInterval(typeTimer); }, 22);
+  const dur = holdMs ?? (buttons?.length ? 25000 : ms ?? clamp(2600 + text.length * 50, 3200, 9500));
+  bubbleTimer = setTimeout(hideBubble, dur);
+  if (settings.voice && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.pitch = 0.6; u.rate = 0.95; speechSynthesis.speak(u);
+  }
+  place();
+}
+function hideBubble() { clearTimeout(bubbleTimer); clearInterval(typeTimer); bubble.classList.add('hidden'); }
+
+// ---------- click-through ----------
+let ignoring = true;
+function setIgnore(v) { if (v !== ignoring) { ignoring = v; bridge.setIgnore(v); } }
+function overAlcom(x, y) { const r = canvas.getBoundingClientRect(); return alcom.hit(x - r.left, y - r.top); }
+function overUI(x, y) { const el = document.elementFromPoint(x, y); return !!el?.closest('.ui:not(.hidden)'); }
+document.addEventListener('mousemove', e => {
+  if (press || me.mode === 'held') return;
+  const a = overAlcom(e.clientX, e.clientY);
+  setIgnore(!(a || overUI(e.clientX, e.clientY)));
+  canvas.style.cursor = a ? 'grab' : 'default';
+});
+
+// ---------- drag, throw, poke ----------
+let press = null, pokes = [];
+canvas.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || !overAlcom(e.clientX, e.clientY)) return;
+  canvas.setPointerCapture(e.pointerId);
+  press = { x: e.clientX, y: e.clientY, moved: false, offX: me.x - e.clientX, offY: (H - me.y) - e.clientY, samples: [] };
+});
+canvas.addEventListener('pointermove', e => {
+  if (!press) return;
+  if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) {
+    press.moved = true; pickUp();
+  }
+  if (press.moved) {
+    me.x = e.clientX + press.offX;
+    me.y = Math.max(0, H - (e.clientY + press.offY));
+    press.samples.push({ t: performance.now(), x: me.x, y: me.y });
+    if (press.samples.length > 8) press.samples.shift();
+  }
+});
+canvas.addEventListener('pointerup', e => {
+  if (!press) return;
+  const p = press; press = null;
+  canvas.classList.remove('grabbing');
+  if (p.moved) release(p.samples); else poke();
+  setIgnore(!overAlcom(e.clientX, e.clientY));
+});
+canvas.addEventListener('dblclick', () => openChat());
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); bridge.contextMenu(); });
+badge.addEventListener('click', () => openChat());
+
+function pickUp() {
+  lastInteraction = now();
+  canvas.classList.add('grabbing');
+  me.mode = 'held'; me.oneShot = null; alcom.setFacing(0);
+  mood('surprised', 1.5);
+  if (Math.random() < 0.6) say(pick(LINES.pickedUp), { ms: 2500 });
+}
+function release(samples) {
+  let vx = 0, vy = 0;
+  if (samples.length > 1) {
+    const a = samples[0], b = samples[samples.length - 1], dt = (b.t - a.t) / 1000;
+    if (dt > 0.005) { vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt; }
+  }
+  me.vx = clamp(vx, -2500, 2500); me.vy = clamp(vy, -2500, 2500);
+  me.wasThrown = Math.hypot(me.vx, me.vy) > 900;
+  me.mode = 'fall';
+}
+function poke() {
+  lastInteraction = now();
+  if (me.mode === 'sleep') { me.mode = baseMode(); say('Hm? I was not asleep. I was listening to whales.', { expr: 'surprised' }); return; }
+  const t = now(); pokes = pokes.filter(p => t - p < 4000); pokes.push(t);
+  if (diving()) { say(pick(LINES.pokeDiving), { expr: 'focused' }); oneShot('hop', 0.5); return; }
+  if (pokes.length >= 5) { say(pick(LINES.pokeAngry), { expr: 'breach' }); oneShot('defeated', 1.2); pokes = []; return; }
+  say(pick(LINES.poke), { expr: Math.random() < 0.5 ? 'happy' : 'surprised' });
+  oneShot(Math.random() < 0.3 && alcom.hasClip('wave') ? 'wave' : 'hop', 0.9);
+  if (me.mode === 'walk') me.mode = 'idle';
+  alcom.setFacing(0);
+}
+
+// ---------- dives ----------
+function startDive(minutes = settings.diveMinutes || 45) {
+  if (diving()) return;
+  state.diveStart = now(); state.diveEnd = now() + minutes * MIN; state.lastDiveStart = now();
+  state.diveNotes = {};
+  saveState(); report();
+  me.mode = 'dive'; alcom.setFacing(0);
+  say(pick(LINES.diveStart, { n: minutes }), { expr: 'focused' });
+  updateDiveUI();
+}
+function finishDive() {
+  const d = today();
+  state.dives = state.dives || {}; state.dives[d] = (state.dives[d] || 0) + 1;
+  state.lastDiveEnd = now(); state.diveEnd = null; state.diveStart = null;
+  if (state.diveFromGame) { state.doneGameDive = state.diveFromGame; state.diveFromGame = null; }
+  saveState(); report();
+  me.mode = 'idle';
+  oneShot('victory', 1.6); mood('happy', 4);
+  const n = state.dives[d];
+  say(pick(LINES.diveDone, { n }), { ms: 8000 });
+  bridge.notify('Dive complete', `Dive ${n} today. Alcom approves.`);
+  updateDiveUI();
+}
+function quitDive() {
+  if (!diving()) return;
+  const d = today();
+  state.quits = state.quits || {}; state.quits[d] = (state.quits[d] || 0) + 1;
+  state.lastDiveEnd = now(); state.diveEnd = null; state.diveStart = null;
+  if (state.diveFromGame) { state.doneGameDive = state.diveFromGame; state.diveFromGame = null; }
+  saveState(); report();
+  me.mode = 'idle';
+  oneShot('defeated', 2.5);
+  say(pick(LINES.diveQuit), { expr: 'breach' });
+  updateDiveUI();
+}
+function updateDiveUI() {
+  const on = diving();
+  badge.classList.toggle('hidden', !on);
+  const btn = $('diveBtn');
+  btn.textContent = on ? 'End dive early' : `Start ${settings.diveMinutes || 45}-min dive`;
+  btn.classList.toggle('danger', on);
+  if (on) badge.textContent = `DIVE ${fmt(state.diveEnd - now())}`;
+}
+function tickDive() {
+  if (!state.diveEnd) return;
+  const left = state.diveEnd - now(), total = state.diveEnd - state.diveStart;
+  if (left <= 0) return finishDive();
+  badge.textContent = `DIVE ${fmt(left)}`;
+  state.diveNotes = state.diveNotes || {};
+  if (left < total / 2 && !state.diveNotes.half && total > 20 * MIN) { state.diveNotes.half = 1; say(pick(LINES.diveHalf), { expr: 'focused' }); }
+  if (left < 5 * MIN && !state.diveNotes.near && total > 10 * MIN) { state.diveNotes.near = 1; say(pick(LINES.diveNear), { expr: 'focused' }); }
+}
+
+// ---------- quests (Abyssal System) ----------
+const openQuests = () => (abyssal.quests || []).filter(q => !q.done);
+function updateQuestInfo() {
+  const el = $('questInfo');
+  if (abyssal.quests) {
+    const done = abyssal.quests.filter(q => q.done).length;
+    el.textContent = `${done}/${abyssal.quests.length} quests`;
+    el.classList.toggle('good', done === abyssal.quests.length);
+  } else el.textContent = !abyssal.linked ? '' : abyssal.stale ? 'open Abyssal today' : 'save unreadable';
+}
+async function refreshAbyssal() { try { onAbyssal({ ...(await bridge.abyssal()), quiet: true }); } catch { } }
+
+// New data from the Abyssal System: cheer finished quests, follow the game's dives.
+function onAbyssal(next) {
+  const before = new Set(openQuests().map(q => q.title));
+  const hadQuests = !!abyssal.quests;
+  abyssal = next; updateQuestInfo();
+  if (!next.quiet) {
+    say(next.quests ? `Linked. ${openQuests().length} quest(s) still open.` : `I could not read that save: ${next.error}`, { expr: next.quests ? 'happy' : 'sad' });
+  } else if (hadQuests && next.quests) {
+    const finished = next.quests.filter(q => q.done && before.has(q.title));
+    if (finished.length && !openQuests().length) {
+      oneShot('victory', 1.6); mood('happy', 5);
+      say('Every quest done. The seals hold tonight, Warden.', { ms: 9000 });
+      bridge.notify('All quests done', 'The seals hold tonight.');
+    } else if (finished.length) {
+      oneShot('hop', 0.9); mood('happy', 3);
+      say(`${finished.map(q => q.title).join(', ')}: done. ${openQuests().length} to go.`);
+    }
+  }
+  // A dive started in the game shows up here too.
+  const g = next.gameDive;
+  if (g && g.start && g.minutes && !diving() && g.id !== state.doneGameDive) {
+    const end = g.start + g.minutes * MIN + (g.pausedMs || 0);
+    if (end > now() && !g.pausedAt) {
+      state.diveStart = g.start; state.diveEnd = end; state.lastDiveStart = g.start; state.diveFromGame = g.id; state.diveNotes = {};
+      saveState(); report(); me.mode = 'dive'; alcom.setFacing(0); updateDiveUI();
+      say(`I see your dive in the Abyssal System. ${fmt(end - now())} to go. Eyes down.`, { expr: 'focused' });
+    }
+  } else if (!g && state.diveFromGame && diving()) {
+    // finished or abandoned in the game; the game does the judging
+    state.diveEnd = null; state.diveStart = null; state.lastDiveEnd = now(); state.diveFromGame = null;
+    saveState(); report(); me.mode = 'idle'; updateDiveUI();
+    say('You surfaced in the game. The Judge will look at your proof.', { expr: 'normal' });
+  }
+}
+
+// ---------- nags ----------
+function checkNag() {
+  if (diving() || me.mode === 'held' || !chat.classList.contains('hidden')) return;
+  const hour = new Date().getHours();
+  const [from, to] = settings.activeHours || [9, 23];
+  if (hour >= 0 && hour < 5 && state.lateNight !== today()) {
+    state.lateNight = today(); saveState();
+    if (me.mode === 'sleep') me.mode = 'idle';
+    say(pick(LINES.lateNight), { expr: 'sad', ms: 8000 });
+    return;
+  }
+  if (hour < from || hour >= to) return;
+  if (state.snoozeUntil && now() < state.snoozeUntil) return;
+  const lastWork = Math.max(state.lastDiveEnd || 0, state.lastDiveStart || 0, appStart);
+  const since = now() - Math.max(lastWork, state.lastNag || 0);
+  if (since < (settings.nagMinutes || 90) * MIN) return;
+  state.lastNag = now(); saveState();
+  if (me.mode === 'sleep') me.mode = 'idle';
+  const mins = Math.round((now() - lastWork) / MIN);
+  const open = openQuests();
+  let text = pick(LINES.nag, { n: mins });
+  if (open.length) text += ' ' + pick(LINES.nagQuests, { q: open.slice(0, 3).map(q => q.title).join(', ') });
+  me.mode = 'idle'; alcom.setFacing(0);
+  oneShot(alcom.hasClip('pushups') ? 'pushups' : 'think', 4);
+  say(text, {
+    expr: 'breach',
+    buttons: [
+      { label: 'Start dive', primary: true, onClick: () => startDive() },
+      { label: '20 more minutes', onClick: () => { state.snoozeUntil = now() + 20 * MIN; saveState(); say('Twenty. Not twenty-one.', { expr: 'angry' }); } },
+    ],
+  });
+  bridge.notify('Alcom', text);
+}
+
+// ---------- chat ----------
+const log = $('log'), input = $('input');
+let history = [];
+let thinking = false;
+
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function md(s) {
+  const parts = esc(s).split(/```(?:[\w+-]*)\n?([\s\S]*?)```/g);
+  return parts.map((p, i) => i % 2 ? `<pre>${p.replace(/\n$/, '')}</pre>`
+    : p.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')).join('');
+}
+function addMsg(who, text, raw = false) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + who;
+  if (raw) el.innerHTML = text; else el.innerHTML = md(text);
+  log.appendChild(el); log.scrollTop = log.scrollHeight;
+  return el;
+}
+function openChat() {
+  lastInteraction = now();
+  hideBubble();
+  if (me.mode === 'walk' || me.mode === 'sleep') me.mode = baseMode();
+  alcom.setFacing(0);
+  chat.classList.remove('hidden');
+  showSettings(false);
+  if (!log.children.length) addMsg('alcom', pick(LINES.chatOpen) + (diving() ? ` You have ${fmt(state.diveEnd - now())} left on this dive, by the way.` : ''));
+  if (!settings.hasKey) { addMsg('sys', LINES.noKey); showSettings(true); }
+  place(); setIgnore(false); bridge.focus();
+  setTimeout(() => (settings.hasKey ? input : $('keyInput')).focus(), 50);
+}
+function closeChat() { chat.classList.add('hidden'); setIgnore(true); }
+
+function context() {
+  const d = new Date();
+  const lines = [`Local time: ${d.toLocaleString('en-IN', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}`];
+  lines.push(diving() ? `They are in a focus dive with ${fmt(state.diveEnd - now())} left.` : 'They are not in a focus dive right now.');
+  lines.push(`Dives completed today: ${state.dives?.[today()] || 0}. Dives abandoned today: ${state.quits?.[today()] || 0}.`);
+  if (abyssal.quests) lines.push('Abyssal System quests today: ' + abyssal.quests.map(q => `${q.done ? '[done]' : '[open]'} ${q.title}${q.target ? ` (${q.progress}/${q.target} ${q.unit})` : ''}`).join('; '));
+  if (abyssal.armorName) lines.push(`Their Abyssal System progress: ${abyssal.zone || ''} zone, level ${abyssal.level ?? '?'}, ${abyssal.streak ?? 0}-day streak, wearing the ${abyssal.armorName} armor (that is the body you appear in on their desktop).`);
+  return lines.join('\n');
+}
+
+async function sendChat(text) {
+  text = text.trim(); if (!text || thinking) return;
+  lastInteraction = now();
+  addMsg('you', text);
+  history.push({ role: 'user', content: text });
+  thinking = true;
+  const dots = addMsg('alcom typing', '<span></span><span></span><span></span>', true);
+  me.oneShot = 'think'; me.oneShotUntil = now() + 60000; alcom.setPose('think', true);
+  const res = await bridge.ask(history, context());
+  dots.remove(); thinking = false; me.oneShot = null;
+  if (res.error) {
+    history.pop();
+    const msg = res.error === 'no-key' ? LINES.noKey
+      : res.error === 'bad-key' ? 'That key was rejected. Check it in the gear menu.'
+      : `The signal from the surface broke: ${res.message || res.error}`;
+    addMsg('sys', msg);
+    if (res.error !== 'network' && res.error !== 'api') showSettings(true);
+    mood('sad', 2);
+    return;
+  }
+  history.push({ role: 'assistant', content: res.text });
+  if (history.length > 30) history = history.slice(-30);
+  addMsg('alcom', res.text);
+  mood('happy', 1.5);
+  if (settings.voice && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(res.text.replace(/```[\s\S]*?```/g, ' (code) ')); u.pitch = 0.6; u.rate = 0.95; speechSynthesis.speak(u);
+  }
+}
+
+$('form').addEventListener('submit', e => { e.preventDefault(); const v = input.value; input.value = ''; autosize(); sendChat(v); });
+input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(110, input.scrollHeight) + 'px'; }
+input.addEventListener('input', autosize);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !chat.classList.contains('hidden')) closeChat(); });
+$('close').onclick = closeChat;
+$('gear').onclick = () => showSettings($('settingsView').classList.contains('hidden'));
+$('diveBtn').onclick = () => (diving() ? quitDive() : (startDive(), closeChat()));
+$('questBtn').onclick = () => {
+  if (!abyssal.linked) { addMsg('sys', 'No Abyssal System save linked yet. Use the gear → Link Abyssal save.'); return; }
+  if (!abyssal.quests) { addMsg('sys', `Couldn't read quests: ${abyssal.error || 'unknown format'}`); return; }
+  const open = openQuests();
+  addMsg('alcom', abyssal.quests.map(q => `${q.done ? '✓' : '·'} ${q.title}`).join('\n') +
+    (open.length ? `\n\n${open.length} still open. Get moving.` : '\n\nAll done. I am... impressed.'));
+};
+
+function showSettings(on) {
+  $('settingsView').classList.toggle('hidden', !on);
+  log.classList.toggle('hidden', on);
+  document.querySelector('.actions').classList.toggle('hidden', on);
+  $('form').classList.toggle('hidden', on);
+  if (on) {
+    $('keyInput').value = '';
+    $('keyInput').placeholder = settings.hasKey ? 'Saved ✓ (paste a new one to replace)' : 'sk-ant-…';
+    $('modelInput').value = settings.claudeModel || 'claude-sonnet-5-5';
+    $('diveInput').value = settings.diveMinutes || 45;
+    $('nagInput').value = settings.nagMinutes || 90;
+    $('modelHint').textContent = modelInfo ? `Model: ${modelInfo.name} · animations: ${Object.keys(alcom.clips).join(', ') || 'none found'}` : 'Using the stand-in Alcom. Choose his Tripo .glb or its folder.';
+  }
+}
+$('saveSettings').onclick = async () => {
+  const key = $('keyInput').value.trim();
+  if (key) settings = await bridge.setKey(key);
+  settings = await bridge.saveSettings({
+    claudeModel: $('modelInput').value.trim() || 'claude-sonnet-5-5',
+    diveMinutes: clamp(+$('diveInput').value || 45, 5, 180),
+    nagMinutes: clamp(+$('nagInput').value || 90, 15, 600),
+  });
+  updateDiveUI();
+  showSettings(false);
+  addMsg('sys', key ? 'Key saved.' : 'Settings saved.');
+  input.focus();
+};
+$('pickModel').onclick = () => bridge.chooseModel();
+$('pickSave').onclick = () => bridge.chooseAbyssal();
+
+// ---------- the brain ----------
+function decide() {
+  const t = now();
+  if (me.mode !== 'idle' || t < me.until || !chat.classList.contains('hidden')) return;
+  if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; return; }
+  const r = Math.random();
+  if (settings.walking && r < 0.55) {
+    const [w] = size;
+    let target;
+    do { target = rand(w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 140 && W > 500);
+    me.target = target; me.mode = 'walk';
+    return;
+  }
+  if (r < 0.7 && bubble.classList.contains('hidden')) say(pick(LINES.musing));
+  else if (r < 0.8) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
+  alcom.setFacing(0);
+  me.until = t + rand(4000, 9000);
+}
+
+let last = performance.now();
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  const [w, h] = size;
+  const speed = 70 * (w / 200);
+
+  switch (me.mode) {
+    case 'walk': {
+      const dx = me.target - me.x;
+      const dir = Math.sign(dx);
+      alcom.setFacing(dir);
+      me.x += dir * Math.min(Math.abs(dx), speed * dt);
+      if (Math.abs(dx) < 3) { me.mode = 'idle'; alcom.setFacing(0); me.until = now() + rand(3000, 8000); }
+      break;
+    }
+    case 'fall': {
+      me.vy -= GRAVITY * dt;
+      me.x += me.vx * dt; me.y += me.vy * dt;
+      me.vx *= Math.pow(0.6, dt);
+      const half = w * 0.35;
+      if (me.x < half) { me.x = half; me.vx = -me.vx * 0.5; }
+      if (me.x > W - half) { me.x = W - half; me.vx = -me.vx * 0.5; }
+      if (me.y > H - h * 0.9) { me.y = H - h * 0.9; me.vy = -Math.abs(me.vy) * 0.3; }
+      if (me.y <= 0) {
+        me.y = 0;
+        if (me.vy < -900) { me.vy = -me.vy * 0.28; me.vx *= 0.6; }
+        else {
+          me.vy = 0; me.vx = 0;
+          me.mode = baseMode();
+          oneShot('land', 0.35);
+          if (!greeted) greet();
+          else if (me.wasThrown) say(pick(LINES.thrown), { expr: 'angry' });
+          else if (Math.random() < 0.5) say(pick(LINES.dropped), { expr: 'sad', ms: 2600 });
+          me.wasThrown = false;
+          me.until = now() + rand(2500, 5000);
+        }
+      }
+      break;
+    }
+  }
+  if (me.oneShot && now() > me.oneShotUntil) me.oneShot = null;
+  alcom.setPose(me.oneShot || basePose());
+  if (me.moodUntil && now() > me.moodUntil) { me.moodUntil = 0; alcom.setExpression(baseExpr()); }
+  if (!me.moodUntil && alcom.expression !== baseExpr()) alcom.setExpression(baseExpr());
+
+  decide();
+  alcom.update(dt);
+  place();
+  requestAnimationFrame(frame);
+}
+
+let greeted = false;
+function greet() {
+  greeted = true;
+  const h = new Date().getHours();
+  const list = h < 5 ? LINES.greetNight : h < 12 ? LINES.greetMorning : h < 18 ? LINES.greetDay : h < 23 ? LINES.greetEvening : LINES.greetNight;
+  setTimeout(() => {
+    say(pick(list), { expr: 'happy' });
+    if (diving()) setTimeout(() => say(`Your dive is still running. ${fmt(state.diveEnd - now())} left.`, { expr: 'focused' }), 5000);
+  }, 400);
+}
+
+// ---------- commands from the tray ----------
+bridge.onCmd(async ({ type, payload }) => {
+  switch (type) {
+    case 'start-dive': startDive(); break;
+    case 'stop-dive': quitDive(); break;
+    case 'open-chat': openChat(); break;
+    case 'open-settings': openChat(); showSettings(true); break;
+    case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; break;
+    case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
+    case 'reload-model': modelInfo = payload; await alcom.load(payload); say(payload ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'Back to my old shell.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
+    case 'abyssal': onAbyssal(payload); break;
+  }
+});
+bridge.onWorkArea(a => { W = a.width; H = a.height; place(); });
+addEventListener('resize', () => { W = innerWidth; H = innerHeight; place(); });
+
+// ---------- boot ----------
+(async function boot() {
+  const init = await bridge.init();
+  settings = init.settings; state = init.state || {}; abyssal = init.abyssal || { linked: false };
+  modelInfo = init.model;
+  W = innerWidth || init.workArea.width; H = innerHeight || init.workArea.height;
+  applySize();
+  await alcom.load(modelInfo);
+  if (state.diveEnd && state.diveEnd <= now()) { state.diveEnd = null; state.diveStart = null; saveState(); }
+  updateDiveUI(); updateQuestInfo(); report();
+  // He drops in from above.
+  me.x = W - size[0] * 1.3; me.y = H * 0.45; me.mode = 'fall';
+  requestAnimationFrame(t => { last = t; frame(t); });
+  setInterval(tickDive, 1000);
+  setInterval(checkNag, 30000);
+  setInterval(refreshAbyssal, 3 * MIN);
+  window.__mate = { me, alcom, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
+})();
+
+// ---------- browser preview (no Electron) ----------
+function devBridge() {
+  const q = new URLSearchParams(location.search);
+  let s = { size: q.get('size') || 'medium', walking: q.get('walk') !== '0', voice: false, nagMinutes: 90, activeHours: [9, 23], diveMinutes: 45, claudeModel: 'claude-sonnet-5-5', hasKey: q.get('key') !== '0' };
+  const quests = [{ title: 'DSA: 3 problems', done: true }, { title: 'Workout', done: false }, { title: 'MyShell: pipes', done: false }, { title: 'Record a video', done: false }];
+  return {
+    init: async () => ({ settings: s, workArea: { x: 0, y: 0, width: innerWidth, height: innerHeight }, model: q.get('model') ? { main: q.get('model'), name: q.get('model'), anims: {}, rigAnims: q.get('anims') } : null, state: {}, abyssal: { linked: true, quests } }),
+    setIgnore() { }, focus() { }, contextMenu() { console.log('[menu]'); }, reportState() { },
+    notify: (t, b) => console.log('[notify]', t, b),
+    saveState: async () => true,
+    saveSettings: async p => (s = { ...s, ...p }),
+    setKey: async () => (s = { ...s, hasKey: true }),
+    ask: async m => { await new Promise(r => setTimeout(r, 700)); return { text: `(Preview mode, no Claude here.) You said: "${m.at(-1).content}". In the real app I answer properly.` }; },
+    abyssal: async () => ({ linked: true, quests }),
+    chooseModel: async () => { }, chooseAbyssal: async () => { },
+    onCmd(fn) { window.__cmd = fn; }, onWorkArea() { },
+  };
+}

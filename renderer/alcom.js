@@ -1,0 +1,408 @@
+// Alcom's body: loads his Tripo .glb (with animation clips) or, if none is set,
+// builds a stand-in warden with an eye-screen face and an anglerfish lure.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { hasMixamoRig, prepareArmor, buildSource, playClip, driveArmor } from './armorRig.js';
+
+const ANIM_WORDS = {
+  idle: ['idle', 'breath', 'stand'],
+  walk: ['walk', 'run', 'swim'],
+  victory: ['victory', 'celebrat', 'cheer', 'jump', 'dance', 'win'],
+  defeated: ['defeat', 'die', 'death', 'sad', 'lose', 'fail'],
+  typing: ['typing', 'type', 'work', 'keyboard'],
+  pushups: ['pushup', 'push_up', 'push-up', 'push'],
+  wave: ['wave', 'greet', 'hello'],
+  sit: ['sit'],
+  fall: ['fall'],
+};
+export function animKind(name) {
+  const n = (name || '').toLowerCase();
+  for (const [kind, words] of Object.entries(ANIM_WORDS)) if (words.some(w => n.includes(w))) return kind;
+  return null;
+}
+
+const CYAN = 0x5ff8ff;
+const RED = 0xff3b4a;
+const HEIGHT = 2.0;           // world units, feet at y = 0
+const LOOK_Y = 1.25;          // camera target height
+const FOV = 26;
+const DIST = 6.2;
+
+export class Alcom {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 50);
+    this.camera.position.set(0, LOOK_Y, DIST);
+    this.camera.lookAt(0, LOOK_Y, 0);
+
+    this.scene.add(new THREE.HemisphereLight(0xa8e6ff, 0x0a1826, 1.3));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 4, 5); this.scene.add(key);
+    const rim = new THREE.DirectionalLight(0x38d8ff, 2.0); rim.position.set(-3, 2, -4); this.scene.add(rim);
+
+    // motion (hops, tilts) > turn (facing) > body (model or stand-in)
+    this.motion = new THREE.Group();
+    this.turn = new THREE.Group();
+    this.motion.add(this.turn);
+    this.scene.add(this.motion);
+
+    this.mixer = null;
+    this.clips = {};
+    this.current = null;      // { kind, action }
+    this.pose = 'idle';
+    this.expression = 'normal';
+    this.facing = 0;          // -1 left, 0 front, 1 right
+    this.t = 0;
+    this.blinkAt = 2;
+    this.isPlaceholder = true;
+    this.parts = null;
+  }
+
+  resize(w, h) {
+    this.w = w; this.h = h;
+    this.renderer.setSize(w, h, false);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // Pixels between the bottom of the canvas and his feet.
+  feetOffsetPx() {
+    const halfH = DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    return ((0 - (LOOK_Y - halfH)) / (2 * halfH)) * this.h;
+  }
+  // Pixels from the bottom of the canvas to the top of his head.
+  headPx() {
+    const halfH = DIST * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    return ((this.topY - (LOOK_Y - halfH)) / (2 * halfH)) * this.h;
+  }
+
+  clearBody() {
+    for (const c of [...this.turn.children]) this.turn.remove(c);
+    this.mixer = null; this.clips = {}; this.current = null; this.parts = null; this.rig = null; this.anim = null;
+  }
+
+  async load(model) {
+    if (!model || !model.main) { this.buildPlaceholder(); return 'placeholder'; }
+    const loader = new GLTFLoader();
+    const draco = new DRACOLoader(); draco.setDecoderPath('../node_modules/three/examples/jsm/libs/draco/gltf/');
+    const ktx2 = new KTX2Loader().setTranscoderPath('../node_modules/three/examples/jsm/libs/basis/').detectSupport(this.renderer);
+    loader.setDRACOLoader(draco); loader.setKTX2Loader(ktx2); loader.setMeshoptDecoder(MeshoptDecoder);
+
+    let gltf;
+    try { gltf = await loader.loadAsync(model.main); }
+    catch (e) { console.error('model load failed', e); this.buildPlaceholder(); return 'placeholder'; }
+
+    this.clearBody();
+    const body = gltf.scene;
+
+    // Abyssal warden armor + shared anims.glb: retarget the clips onto this set.
+    if (model.rigAnims && hasMixamoRig(body)) {
+      if (!this.envMap) {
+        const pm = new THREE.PMREMGenerator(this.renderer);
+        this.envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+      }
+      this.rig = prepareArmor(body, HEIGHT, this.envMap);
+      this.turn.add(body);
+      this.topY = HEIGHT; this.isPlaceholder = false;
+      try {
+        if (!this.animCache || this.animCache.url !== model.rigAnims) {
+          const g = await loader.loadAsync(model.rigAnims);
+          this.animCache = { url: model.rigAnims, S: buildSource(g) };
+        }
+        this.anim = this.animCache.S;
+      } catch (e) { console.warn('anims load failed', e); this.anim = null; }
+      this.clips = {};
+      if (this.anim) for (const k of Object.keys(this.anim.clips)) this.clips[k] = this.anim.clips[k];
+      this.anim && (this.anim.name = null);
+      this.setPose(this.pose, true);
+      return 'model';
+    }
+
+    body.traverse(o => {
+      if (o.isMesh) {
+        // Raw Tripo exports can carry broken tangents that render black.
+        if (o.geometry?.attributes?.tangent) o.geometry.deleteAttribute('tangent');
+        o.frustumCulled = false;
+      }
+    });
+    // Normalise: HEIGHT tall, feet on y = 0, centred.
+    const box = new THREE.Box3().setFromObject(body);
+    const size = box.getSize(new THREE.Vector3());
+    const s = HEIGHT / (size.y || 1);
+    body.scale.setScalar(s);
+    const box2 = new THREE.Box3().setFromObject(body);
+    const c = box2.getCenter(new THREE.Vector3());
+    body.position.set(-c.x, -box2.min.y, -c.z);
+    this.turn.add(body);
+    this.topY = HEIGHT;
+    this.isPlaceholder = false;
+
+    this.mixer = new THREE.AnimationMixer(body);
+    this.mixer.addEventListener('finished', e => { if (this.onFinished) this.onFinished(e); });
+    for (const clip of gltf.animations) {
+      const k = animKind(clip.name) || (gltf.animations.length === 1 ? 'idle' : null);
+      if (k && !this.clips[k]) this.clips[k] = clip;
+    }
+    const extra = Object.entries(model.anims || {}).filter(([k]) => !this.clips[k]);
+    await Promise.all(extra.map(async ([k, url]) => {
+      try {
+        const g = await loader.loadAsync(url);
+        if (g.animations[0]) this.clips[k] = g.animations[0];
+      } catch (e) { console.warn('anim load failed', k, e); }
+    }));
+    // Walk clips with root motion would slide him off; keep them in place.
+    if (this.clips.walk) {
+      const clip = this.clips.walk.clone();
+      clip.tracks = clip.tracks.filter(t => !(/hips|root|pelvis/i.test(t.name) && t.name.endsWith('.position')));
+      this.clips.walk = clip;
+    }
+    this.current = null;
+    this.setPose(this.pose, true);
+    return 'model';
+  }
+
+  // ---------- the stand-in warden ----------
+  buildPlaceholder() {
+    this.clearBody();
+    this.isPlaceholder = true;
+    const armor = new THREE.MeshStandardMaterial({ color: 0x14304a, metalness: 0.65, roughness: 0.38 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x0a1724, metalness: 0.4, roughness: 0.6 });
+    const glow = new THREE.MeshBasicMaterial({ color: CYAN });
+    const screenMat = new THREE.MeshBasicMaterial({ color: 0x020a10 });
+    const P = {};
+    const root = new THREE.Group(); this.turn.add(root); P.root = root;
+
+    const limb = (r, len, mat) => {
+      const pivot = new THREE.Group();
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 6, 12), mat);
+      m.position.y = -(len / 2 + r * 0.6);
+      pivot.add(m);
+      return pivot;
+    };
+    // legs
+    P.legL = limb(0.1, 0.42, dark); P.legL.position.set(-0.14, 0.72, 0); root.add(P.legL);
+    P.legR = limb(0.1, 0.42, dark); P.legR.position.set(0.14, 0.72, 0); root.add(P.legR);
+    // boots
+    for (const leg of [P.legL, P.legR]) {
+      const boot = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.12, 0.3, 3, 0.04), armor);
+      boot.position.set(0, -0.68, 0.04); leg.add(boot);
+    }
+    // torso
+    P.torso = new THREE.Group(); P.torso.position.y = 0.78; root.add(P.torso);
+    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 0.38, 8, 16), armor);
+    chest.position.y = 0.32; chest.scale.set(1, 1, 0.78); P.torso.add(chest);
+    const core = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.018, 8, 24), glow);
+    core.position.set(0, 0.42, 0.215); P.torso.add(core); P.core = core;
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.03, 8, 32), dark);
+    belt.rotation.x = Math.PI / 2; belt.scale.set(1, 0.8, 1); belt.position.y = 0.08; P.torso.add(belt);
+    // shoulders + arms
+    for (const side of [-1, 1]) {
+      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12, 0, Math.PI * 2, 0, Math.PI / 1.8), armor);
+      pad.position.set(side * 0.33, 0.62, 0); pad.rotation.z = -side * 0.4; P.torso.add(pad);
+      const arm = limb(0.075, 0.38, dark); arm.position.set(side * 0.36, 0.58, 0); P.torso.add(arm);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), armor);
+      hand.position.y = -0.58; arm.add(hand);
+      P[side < 0 ? 'armL' : 'armR'] = arm;
+    }
+    // head
+    P.head = new THREE.Group(); P.head.position.y = 0.86; P.torso.add(P.head);
+    const skull = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.42, 0.44, 4, 0.12), armor);
+    skull.position.y = 0.2; P.head.add(skull);
+    const screen = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.27, 0.02, 3, 0.008), screenMat);
+    screen.position.set(0, 0.19, 0.215); P.head.add(screen);
+    // fins (gill plates)
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 4), armor);
+      fin.position.set(side * 0.3, 0.2, -0.04); fin.rotation.z = -side * 1.2; fin.scale.z = 0.3; P.head.add(fin);
+    }
+    // eyes + brows (for expressions)
+    P.eyes = [];
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.CircleGeometry(0.045, 20), new THREE.MeshBasicMaterial({ color: CYAN }));
+      eye.position.set(side * 0.095, 0.19, 0.227); P.head.add(eye); P.eyes.push(eye);
+      const brow = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.022), new THREE.MeshBasicMaterial({ color: CYAN }));
+      brow.position.set(side * 0.095, 0.265, 0.227); brow.visible = false; brow.userData.side = side; P.head.add(brow);
+      (P.brows ||= []).push(brow);
+    }
+    const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.012), new THREE.MeshBasicMaterial({ color: CYAN }));
+    mouth.position.set(0, 0.105, 0.227); mouth.visible = false; P.head.add(mouth); P.mouth = mouth;
+    // anglerfish lure
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.4, -0.08), new THREE.Vector3(0, 0.62, -0.02),
+      new THREE.Vector3(0, 0.72, 0.16), new THREE.Vector3(0, 0.66, 0.32),
+    ]);
+    P.lure = new THREE.Group(); P.head.add(P.lure);
+    P.lure.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.012, 6), dark));
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), glow);
+    bulb.position.copy(curve.getPoint(1)); P.lure.add(bulb); P.bulb = bulb;
+    const light = new THREE.PointLight(CYAN, 1.2, 1.6); light.position.copy(bulb.position); P.lure.add(light);
+
+    this.parts = P;
+    this.topY = 0.78 + 0.86 + 0.75;
+    this.setExpression(this.expression);
+  }
+
+  setExpression(name) {
+    this.expression = name;
+    const P = this.parts; if (!P) return;
+    const color = name === 'breach' || name === 'angry' ? RED : CYAN;
+    for (const m of [...P.eyes, ...P.brows, P.mouth]) m.material.color.setHex(color);
+    P.core.material.color.setHex(name === 'breach' ? RED : CYAN);
+    P.bulb.material.color.setHex(name === 'breach' ? RED : CYAN);
+    P.mouth.visible = false;
+    P.brows.forEach(b => { b.visible = false; b.rotation.z = 0; b.position.y = 0.265; });
+    P.eyes.forEach(e => { e.scale.set(1, 1, 1); e.rotation.z = 0; });
+    switch (name) {
+      case 'happy': P.eyes.forEach(e => e.scale.set(1.1, 0.35, 1)); P.eyes.forEach(e => e.position.y = 0.2); break;
+      case 'angry': case 'breach':
+        P.brows.forEach(b => { b.visible = true; b.rotation.z = b.userData.side * -0.5; b.position.y = 0.25; });
+        P.eyes.forEach(e => e.scale.set(1, 0.75, 1)); break;
+      case 'sad':
+        P.brows.forEach(b => { b.visible = true; b.rotation.z = b.userData.side * 0.45; });
+        P.eyes.forEach(e => e.scale.set(0.9, 0.7, 1)); break;
+      case 'surprised': P.eyes.forEach(e => e.scale.set(1.35, 1.35, 1)); P.mouth.visible = true; P.mouth.scale.set(0.5, 2.5, 1); break;
+      case 'focused': P.eyes.forEach(e => e.scale.set(1.15, 0.45, 1)); P.brows.forEach(b => { b.visible = true; b.position.y = 0.235; }); break;
+      case 'sleep': P.eyes.forEach(e => e.scale.set(1.2, 0.12, 1)); break;
+      default: P.eyes.forEach(e => e.position.y = 0.19);
+    }
+    if (name !== 'happy') P.eyes.forEach(e => e.position.y = 0.19);
+  }
+
+  // ---------- animation ----------
+  hasClip(kind) { return !!this.clips[kind]; }
+
+  setPose(kind, force = false) {
+    if (kind === this.pose && !force) return;
+    this.pose = kind;
+    this.poseT = 0;
+    if (this.rig && this.anim) {
+      const name = this.anim.clips[kind] ? kind : 'idle';
+      playClip(this.anim, name, { once: ['victory', 'defeated'].includes(name) });
+      this.current = { kind: name };
+      return;
+    }
+    if (!this.mixer) return;
+    const clipKind = this.clips[kind] ? kind
+      : kind === 'held' || kind === 'fall' ? (this.clips.fall ? 'fall' : 'idle')
+      : kind === 'sleep' ? (this.clips.sit ? 'sit' : 'idle')
+      : 'idle';
+    const clip = this.clips[clipKind];
+    if (!clip || this.current?.kind === clipKind) return;
+    const once = ['victory', 'defeated', 'wave'].includes(clipKind);
+    const action = this.mixer.clipAction(clip);
+    action.reset();
+    action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    action.clampWhenFinished = once;
+    action.enabled = true;
+    action.play();
+    if (this.current) action.crossFadeFrom(this.current.action, 0.25, false);
+    this.current = { kind: clipKind, action };
+  }
+
+  setFacing(dir) { this.facing = dir; }
+
+  update(dt) {
+    this.t += dt; this.poseT = (this.poseT || 0) + dt;
+    const t = this.t, pt = this.poseT, pose = this.pose;
+    if (this.mixer) this.mixer.update(dt);
+    if (this.rig && this.anim) driveArmor(this.rig, this.anim, dt);
+
+    // facing
+    const target = this.facing * 1.15;
+    this.turn.rotation.y += (target - this.turn.rotation.y) * Math.min(1, dt * 8);
+
+    // shared root motion (works for both the model and the stand-in)
+    const m = this.motion;
+    let y = 0, rz = 0, rx = 0, sy = 1;
+    const clip = !!this.current && this.current.kind === pose;
+    if (pose === 'idle') y = clip ? 0 : Math.sin(t * 2) * 0.015;
+    if (pose === 'walk' && !clip) y = Math.abs(Math.sin(t * 8)) * 0.04;
+    if (pose === 'held') { rz = Math.sin(t * 5) * 0.18; }
+    if (pose === 'fall') { rz = Math.sin(t * 14) * 0.08; }
+    if (pose === 'land') { sy = 1 - 0.18 * Math.max(0, 1 - pt * 4); }
+    if (pose === 'victory' && !clip) y = Math.max(0, Math.sin(pt * 7)) * 0.32;
+    if (pose === 'hop') y = Math.max(0, Math.sin(pt * 9)) * 0.18 * Math.max(0, 1 - pt);
+    if (pose === 'defeated' && !clip) rx = 0.15;
+    if (pose === 'sleep' && !clip) rz = 0.06;
+    m.position.y = y; m.rotation.z = rz; m.rotation.x = rx;
+    m.scale.set(1 + (1 - sy) * 0.5, sy, 1 + (1 - sy) * 0.5);
+
+    if (this.parts) this.animatePlaceholder(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  animatePlaceholder(dt) {
+    const P = this.parts, t = this.t, pt = this.poseT, pose = this.pose;
+    const lerp = (obj, prop, v, k = 10) => { obj[prop] += (v - obj[prop]) * Math.min(1, dt * k); };
+    let legL = 0, legR = 0, armLx = 0, armRx = 0, armLz = 0.08, armRz = -0.08, headX = 0, torsoX = 0, headZ = 0;
+    switch (pose) {
+      case 'walk': {
+        const s = Math.sin(t * 8);
+        legL = s * 0.55; legR = -s * 0.55; armLx = -s * 0.45; armRx = s * 0.45; break;
+      }
+      case 'held': {
+        const s = Math.sin(t * 6);
+        legL = s * 0.4; legR = -s * 0.4; armLz = 2.6; armRz = -2.6; break;
+      }
+      case 'fall': armLz = 2.2; armRz = -2.2; legL = 0.3; legR = -0.2; break;
+      case 'typing': {
+        armLx = -1.25 + Math.sin(t * 22) * 0.08; armRx = -1.25 + Math.sin(t * 22 + 1.7) * 0.08;
+        armLz = -0.15; armRz = 0.15; headX = 0.18; break;
+      }
+      case 'victory': armLz = 2.7; armRz = -2.7; legL = -0.15; legR = 0.15; break;
+      case 'hop': armLz = 0.9; armRz = -0.9; break;
+      case 'wave': armRz = -2.4 + Math.sin(pt * 12) * 0.35; break;
+      case 'defeated': headX = 0.5; torsoX = 0.2; armLx = 0.15; armRx = 0.15; break;
+      case 'sleep': headX = 0.35; headZ = 0.18; break;
+      case 'pushups': armLz = 0.6; armRz = -0.6; break;
+      case 'think': armRx = -1.6; armRz = 0.5; headZ = 0.15; break;
+      default: armLx = Math.sin(t * 1.3) * 0.04; armRx = -Math.sin(t * 1.3) * 0.04; headZ = Math.sin(t * 0.7) * 0.04;
+    }
+    lerp(P.legL.rotation, 'x', legL, 14); lerp(P.legR.rotation, 'x', legR, 14);
+    lerp(P.armL.rotation, 'x', armLx, 14); lerp(P.armR.rotation, 'x', armRx, 14);
+    lerp(P.armL.rotation, 'z', armLz); lerp(P.armR.rotation, 'z', armRz);
+    lerp(P.head.rotation, 'x', headX, 6); lerp(P.head.rotation, 'z', headZ, 6); lerp(P.torso.rotation, 'x', torsoX, 6);
+    // lure sways and pulses
+    P.lure.rotation.z = Math.sin(t * 1.7) * 0.12 + (pose === 'walk' ? Math.sin(t * 8) * 0.08 : 0);
+    P.lure.rotation.x = Math.sin(t * 1.1) * 0.06;
+    const pulse = 0.85 + Math.sin(t * 3) * 0.15;
+    P.bulb.scale.setScalar(pulse); P.core.scale.setScalar(0.9 + Math.sin(t * 2.2) * 0.1);
+    // blink
+    if (this.expression === 'normal' || this.expression === 'focused') {
+      if (t > this.blinkAt) {
+        const k = t - this.blinkAt;
+        const base = this.expression === 'focused' ? 0.45 : 1;
+        P.eyes.forEach(e => e.scale.y = k < 0.12 ? base * 0.1 : base);
+        if (k > 0.12) this.blinkAt = t + 2.5 + Math.random() * 3;
+      }
+    }
+  }
+
+  // Is there a visible pixel of Alcom near (x, y) in canvas CSS pixels?
+  hit(x, y) {
+    if (x < 0 || y < 0 || x > this.w || y > this.h) return false;
+    const gl = this.renderer.getContext();
+    const dpr = this.renderer.getPixelRatio();
+    const r = 4;
+    const px = Math.round(x * dpr) - r, py = Math.round((this.h - y) * dpr) - r;
+    const buf = new Uint8Array((r * 2) * (r * 2) * 4);
+    gl.readPixels(Math.max(0, px), Math.max(0, py), r * 2, r * 2, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    for (let i = 3; i < buf.length; i += 4) if (buf[i] > 24) return true;
+    return false;
+  }
+}
