@@ -25,6 +25,10 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
+// Taskbar: own icon, and stacks under the pinned 'Alcom' icon (same ID as the shortcut).
+const TASKBAR_ID = 'The5Seas.Alcom';
+if (process.platform === 'win32') app.setAppUserModelId(TASKBAR_ID);
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.showInactive(); } });
 
 let win = null;
 let tray = null;
@@ -334,13 +338,16 @@ function createWindow() {
   win = new BrowserWindow({
     x: b.x, y: b.y, width: b.width, height: b.height,
     transparent: true, frame: false, resizable: false, movable: false,
-    hasShadow: false, skipTaskbar: true, alwaysOnTop: true, focusable: true,
+    hasShadow: false, skipTaskbar: false, alwaysOnTop: true, focusable: true,
+    title: 'Alcom', icon: path.join(APP_DIR, 'assets', 'app.ico'),
     backgroundColor: '#00000000', show: false,
     webPreferences: { preload: path.join(APP_DIR, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadURL('mate://app/renderer/index.html');
+  if (process.platform === 'win32') win.setAppDetails({ appId: TASKBAR_ID, appIconPath: path.join(APP_DIR, 'assets', 'app.ico'),
+    relaunchCommand: `"${process.execPath}" "${APP_DIR}"`, relaunchDisplayName: 'Alcom' });
   win.once('ready-to-show', () => win.showInactive());
   win.on('closed', () => { win = null; });
 
