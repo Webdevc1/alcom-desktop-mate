@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('alcomBridge', {
   init: () => ipcRenderer.invoke('init'),
   setIgnore: ignore => ipcRenderer.send('set-ignore', ignore),
   focus: () => ipcRenderer.send('focus'),
+  raise: () => ipcRenderer.send('raise'),
   contextMenu: () => ipcRenderer.send('context-menu'),
   reportState: s => ipcRenderer.send('mate-state', s),
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),

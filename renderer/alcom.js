@@ -66,6 +66,7 @@ export class Alcom {
     this.pose = 'idle';
     this.expression = 'normal';
     this.facing = 0;          // -1 left, 0 front, 1 right
+    this.sitStyle = 'edge';   // edge: legs dangle over it | floor: knees up on the taskbar
     this.t = 0;
     this.blinkAt = 2;
     this.isPlaceholder = true;
@@ -99,7 +100,7 @@ export class Alcom {
   // How far his seat is above his feet, in pixels (used to lower him when he sits).
   seatPx() {
     const hips = this.rig?.bind?.hipsRest?.y ?? (this.parts ? 0.74 : HEIGHT * 0.5);
-    return this.unitsToPx(Math.max(0, hips - 0.1)) * (this.sitAmt || 0);
+    return this.unitsToPx(Math.max(0, hips - (this.sitStyle === 'floor' ? 0.32 : 0.1))) * (this.sitAmt || 0);
   }
   get sitting() { return this.pose === 'sit' || this.pose === 'sleep'; }
 
@@ -403,11 +404,29 @@ export class Alcom {
     // sitting: thighs forward, shins hanging and swinging a little
     const k = this.sitAmt || 0;
     const mix = (a, b) => a.clone().lerp(b, k).normalize();
-    const sw = pose === 'sleep' ? 0 : Math.sin(t * 1.7) * 0.28, sw2 = pose === 'sleep' ? 0 : Math.sin(t * 1.7 + 1.4) * 0.28;
-    point('LeftUpLeg', mix(d(0.08, -1, 0.02), d(0.14, -0.1, 1)));
-    point('RightUpLeg', mix(d(-0.08, -1, 0.02), d(-0.14, -0.1, 1)));
-    point('LeftLeg', mix(d(0.02, -1, 0.05), d(0.03, -1, 0.15 + sw)));
-    point('RightLeg', mix(d(-0.02, -1, 0.05), d(-0.03, -1, 0.15 + sw2)));
+    const asleep = pose === 'sleep';
+    if (this.sitStyle === 'floor') {
+      // sitting on the taskbar: knees up, feet planted, knees rocking and feet tapping
+      const rock = asleep ? 0 : Math.sin(t * 1.9) * 0.28, tapL = asleep ? 0 : Math.max(0, Math.sin(t * 5.2)) * 0.4, tapR = asleep ? 0 : Math.max(0, Math.sin(t * 5.2 + 2)) * 0.4;
+      point('LeftUpLeg', mix(d(0.08, -1, 0.02), d(0.24 + rock, 0.78, 0.58)));
+      point('RightUpLeg', mix(d(-0.08, -1, 0.02), d(-0.24 + rock, 0.78, 0.58)));
+      point('LeftLeg', mix(d(0.02, -1, 0.05), d(0.05, -1, 0.12 + tapL)));
+      point('RightLeg', mix(d(-0.02, -1, 0.05), d(-0.05, -1, 0.12 + tapR)));
+      // leaning back on his hands
+      point('LeftArm', mix(d(0.3, -0.95, 0.02), d(0.4, -0.85, -0.3)));
+      point('RightArm', mix(d(-0.3, -0.95, 0.02), d(-0.4, -0.85, -0.3)));
+      point('LeftForeArm', mix(d(0.1, -1, 0.1), d(0.12, -1, -0.15)));
+      point('RightForeArm', mix(d(-0.1, -1, 0.1), d(-0.12, -1, -0.15)));
+      if (asleep) point('Neck', d(0.1, 0.8, 0.45));
+      return;
+    }
+    // on an edge: legs kick back and forth from the knee, one after the other, livelier now and then
+    const pep = 0.75 + 0.25 * Math.sin(t * 0.37);
+    const kL = asleep ? 0 : Math.sin(t * 2.6) * pep, kR = asleep ? 0 : Math.sin(t * 2.6 + Math.PI) * pep;
+    point('LeftUpLeg', mix(d(0.08, -1, 0.02), d(0.16, -0.1 + 0.12 * Math.max(0, kL), 1)));
+    point('RightUpLeg', mix(d(-0.08, -1, 0.02), d(-0.16, -0.1 + 0.12 * Math.max(0, kR), 1)));
+    point('LeftLeg', mix(d(0.02, -1, 0.05), d(0.04, -1, 0.1 + 0.8 * kL)));
+    point('RightLeg', mix(d(-0.02, -1, 0.05), d(-0.04, -1, 0.1 + 0.8 * kR)));
     point('LeftArm', mix(d(0.3, -0.95, 0.02), d(0.42, -0.85, 0.1)));
     point('RightArm', mix(d(-0.3, -0.95, 0.02), d(-0.42, -0.85, 0.1)));
     point('LeftForeArm', mix(d(0.1, -1, 0.1), d(0.05, -0.75, 0.6)));
@@ -438,7 +457,7 @@ export class Alcom {
       case 'wave': armRz = -2.4 + Math.sin(pt * 12) * 0.35; break;
       case 'defeated': headX = 0.5; torsoX = 0.2; armLx = 0.15; armRx = 0.15; break;
       case 'sleep': headX = 0.35; headZ = 0.18; legL = -1.45; legR = -1.45; break;
-      case 'sit': legL = -1.45 + Math.sin(t * 1.7) * 0.25; legR = -1.45 + Math.sin(t * 1.7 + 1.4) * 0.25; armLz = 0.35; armRz = -0.35; break;
+      case 'sit': legL = -1.3 + Math.sin(t * 2.6) * 0.45; legR = -1.3 + Math.sin(t * 2.6 + Math.PI) * 0.45; armLz = 0.35; armRz = -0.35; break;
       case 'climb': {
         const s = Math.sin(t * 5);
         armLz = 2.5 + s * 0.4; armRz = -2.5 + s * 0.4; armLx = -0.4; armRx = -0.4; legL = -0.9 * Math.max(0, -s); legR = -0.9 * Math.max(0, s); break;
