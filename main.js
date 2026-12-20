@@ -538,6 +538,8 @@ const EVENTS = {
   ride: 'The keeper is dragging the {app} window you are standing on around the screen, with you on top of it.',
   sitDown: 'You sit down on {where} and let your legs dangle.',
   jumpDown: 'You jump down from the top of the keeper\'s {app} window.',
+  spin: 'The keeper is spinning you around and around with the mouse.',
+  dizzy: 'The keeper just spun you around about {n} times in a few seconds. You are very dizzy and wobbling. React.',
 };
 const BANKED = ['poke', 'pokeAngry', 'pokeDiving', 'wake', 'pickedUp', 'dropped', 'thrown', 'chatOpen'];
 const MUSE_SEEDS = ['the Megalodon you guard', 'Livyatan, the toothed whale', 'the pressure of the trench', 'how bright the surface is',
