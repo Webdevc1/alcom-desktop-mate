@@ -30,8 +30,8 @@ Open the chat, click the gear, and paste a Claude API key from console.anthropic
 
 ## His body
 
-If `C:\The_5_Seas\abyssal-system` is there, Alcom wears the **warden armor you have equipped in the Abyssal System**, with its animations (idle, walk, typing, victory, defeated, push-ups). Equip a new set in the Forge and he changes on your desktop within about 15 seconds.
-To use a different model: **Gear → Choose his model…** and pick a `.glb` or a folder. Tray → **Wear my Abyssal armor** switches back.
+Alcom is **Alcom_v4.vrm**, copied from Warudo's Characters folder into `models\`, with his own expressions on the eye screen (happy, angry, sad, surprised, breach, focused, blinking, talking). His animations (idle, walk, typing, victory, defeated, push-ups) come from the Abyssal System's `anims.glb`, also in `models\`.
+To try another model: **Gear → Choose his model…** (.vrm, .glb or a folder). Tray → **Use Alcom (default)** switches back. If you make an Alcom v5, drop it into `models\` and he picks the newest.
 
 ## Abyssal System link
 

@@ -16,6 +16,8 @@ const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
 // Your Abyssal System. If it's here, Alcom wears your equipped warden armor.
 const ABYSSAL_GUESS = 'C:\\The_5_Seas\\abyssal-system';
 const ABYSSAL_MODELS = path.join(ABYSSAL_GUESS, 'game', 'public', 'models');
+// Alcom himself (Alcom_v4.vrm from Warudo) plus the shared animation clips.
+const APP_MODELS = path.join(APP_DIR, 'models');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mate', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -106,7 +108,7 @@ function listGlbs(dir, depth = 0, out = []) {
   for (const e of entries) {
     const p = path.join(dir, e.name);
     if (e.isDirectory() && depth < 2 && !['node_modules', '.git', 'dist', 'release'].includes(e.name)) listGlbs(p, depth + 1, out);
-    else if (/\.(glb|gltf)$/i.test(e.name)) out.push(p);
+    else if (/\.(glb|gltf|vrm)$/i.test(e.name)) out.push(p);
   }
   return out;
 }
@@ -114,8 +116,8 @@ const ARMOR_NAMES = { I: 'Scrapdiver', II: 'Reefguard', III: 'Lanternbearer', IV
 let shownTier = null;
 
 function discoverModel() {
-  // Nothing chosen: wear the armor currently equipped in the Abyssal System.
-  const p = settings.modelPath || (fs.existsSync(ABYSSAL_MODELS) ? ABYSSAL_MODELS : null);
+  // Nothing chosen: Alcom himself.
+  const p = settings.modelPath || (fs.existsSync(APP_MODELS) ? APP_MODELS : null);
   if (!p || !fs.existsSync(p)) { modelRoot = null; return null; }
   let main = null; let files = [];
   if (fs.statSync(p).isDirectory()) {
@@ -126,7 +128,8 @@ function discoverModel() {
       main = wardens.find(f => path.basename(f).toLowerCase() === `warden_${tier}.glb`.toLowerCase()) || wardens[0];
     } else {
       const candidates = files.filter(f => !animKind(path.basename(f)) && !/anims|judge|hammer/i.test(path.basename(f)));
-      main = candidates.find(f => /alcom|model|base|mesh|character|body/i.test(path.basename(f)))
+      main = candidates.filter(f => /\.vrm$/i.test(f)).sort().reverse().find(f => /alcom/i.test(path.basename(f)))
+        || candidates.find(f => /alcom|model|base|mesh|character|body/i.test(path.basename(f)))
         || candidates.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0]
         || files[0];
     }
@@ -143,6 +146,7 @@ function discoverModel() {
     const k = animKind(path.basename(f));
     if (k && !anims[k]) anims[k] = url(f);
   }
+  if (!rigAnims && fs.existsSync(path.join(APP_MODELS, 'anims.glb'))) rigAnims = 'mate://app/models/anims.glb';
   const m = path.basename(main).match(/^warden_([IVX]+)\.glb$/i);
   shownTier = m ? m[1].toUpperCase() : null;
   return { main: url(main), name: m ? `${ARMOR_NAMES[shownTier] || shownTier} (${path.basename(main)})` : path.basename(main), anims, rigAnims };
@@ -304,7 +308,7 @@ async function chooseModel() {
     title: 'Choose Alcom (a .glb file, or the folder with his model and animation files)',
     defaultPath: fs.existsSync(ABYSSAL_GUESS) ? ABYSSAL_GUESS : undefined,
     properties: ['openFile', 'openDirectory'],
-    filters: [{ name: '3D model', extensions: ['glb', 'gltf'] }],
+    filters: [{ name: '3D model', extensions: ['vrm', 'glb', 'gltf'] }],
   });
   if (r.canceled || !r.filePaths[0]) return;
   settings.modelPath = r.filePaths[0]; saveSettings();
@@ -336,7 +340,7 @@ function buildMenu() {
     { label: 'Call him back to the taskbar', click: () => send('summon') },
     { type: 'separator' },
     { label: 'Choose Alcom model…', click: chooseModel },
-    { label: 'Wear my Abyssal armor', type: 'checkbox', checked: !settings.modelPath, enabled: fs.existsSync(ABYSSAL_MODELS), click: () => { settings.modelPath = null; saveSettings(); send('reload-model', discoverModel()); refreshTray(); } },
+    { label: 'Use Alcom (default)', type: 'checkbox', checked: !settings.modelPath, click: () => { settings.modelPath = null; saveSettings(); send('reload-model', discoverModel()); refreshTray(); } },
     { label: 'Link Abyssal System save…', click: chooseAbyssal },
     { label: 'Claude settings…', click: () => { showChat(); send('open-settings'); } },
     { label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: m => app.setLoginItemSettings({ openAtLogin: m.checked }) },

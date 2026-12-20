@@ -102,6 +102,7 @@ function say(text, { ms, buttons, expr, holdMs } = {}) {
   if (expr) mood(expr, Math.max(2.5, text.length / 18));
   let i = 0;
   typeTimer = setInterval(() => { t.textContent = text.slice(0, ++i); place(); if (i >= text.length) clearInterval(typeTimer); }, 22);
+  alcom.talk(text.length * 22 + 150);
   const dur = holdMs ?? (buttons?.length ? 25000 : ms ?? clamp(2600 + text.length * 50, 3200, 9500));
   bubbleTimer = setTimeout(hideBubble, dur);
   if (settings.voice && 'speechSynthesis' in window) {
@@ -382,6 +383,7 @@ async function sendChat(text) {
   history.push({ role: 'assistant', content: res.text });
   if (history.length > 30) history = history.slice(-30);
   addMsg('alcom', res.text);
+  alcom.talk(Math.min(4000, res.text.length * 25));
   mood('happy', 1.5);
   if (settings.voice && 'speechSynthesis' in window) {
     speechSynthesis.cancel();
@@ -525,7 +527,7 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'open-settings': openChat(); showSettings(true); break;
     case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; break;
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
-    case 'reload-model': modelInfo = payload; await alcom.load(payload); say(payload ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'Back to my old shell.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
+    case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old shell.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'There. That is more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
     case 'abyssal': onAbyssal(payload); break;
   }
 });
