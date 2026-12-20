@@ -48,6 +48,8 @@ const DEFAULTS = {
   voiceEffect: 'abyss',     // none | deep | abyss
   voiceSpeed: 1.0,
   liveLines: true,          // Alcom writes his own lines with Ollama
+  watchActivity: true,      // read the active window's title to give advice
+  adviceMinutes: 8,
   speakMusings: true,
   climbWindows: true,       // climb and sit on open windows (Windows only)
   nagMinutes: 90,           // nag if no dive started for this long
@@ -275,7 +277,7 @@ async function askOllama(messages, context) {
         model, stream: false, keep_alive: '30m',
         options: { temperature: 0.8, num_predict: 500 },
         messages: [
-          { role: 'system', content: ALCOM_SYSTEM + LOCAL_STYLE + (context ? `\n\nRight now:\n${context}` : '') },
+          { role: 'system', content: ALCOM_SYSTEM + LOCAL_STYLE + (context ? `\n\nRight now:\n${context}` : '') + activityNote() },
           ...messages.slice(-16),
         ],
       }),
@@ -309,7 +311,7 @@ async function askClaude(messages, context) {
       body: JSON.stringify({
         model: settings.claudeModel || DEFAULT_CLAUDE_MODEL,
         max_tokens: 700,
-        system: ALCOM_SYSTEM + (context ? `\n\nRight now:\n${context}` : ''),
+        system: ALCOM_SYSTEM + (context ? `\n\nRight now:\n${context}` : '') + activityNote(),
         messages: messages.slice(-20),
       }),
       signal: AbortSignal.timeout(60000),
@@ -372,7 +374,7 @@ function helperLog(msg) {
   } catch { }
 }
 function startWindowWatch() {
-  if (process.platform !== 'win32' || !settings.climbWindows || winHelper) return;
+  if (process.platform !== 'win32' || !(settings.climbWindows || settings.watchActivity !== false) || winHelper) return;
   helperLog('starting');
   winHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', path.join(APP_DIR, 'windows-helper.ps1'), '-SkipPid', String(process.pid)], { windowsHide: true });
@@ -382,7 +384,7 @@ function startWindowWatch() {
     buf += d; let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-      if (line.startsWith('[')) { if (count++ < 2) helperLog('first data: ' + line.slice(0, 600)); onWindows(line); }
+      if (line.startsWith('[') || line.startsWith('{')) { if (count++ < 2) helperLog('first data: ' + line.slice(0, 600)); onWindows(line); }
       else if (line) helperLog('out: ' + line);
     }
   });
@@ -391,18 +393,25 @@ function startWindowWatch() {
   winHelper.on('error', e => helperLog('spawn error: ' + e.message));
   winHelper.on('exit', code => {
     helperLog('exit ' + code); winHelper = null;
-    if (settings.climbWindows && !app.isQuitting) setTimeout(startWindowWatch, 15000);
+    if ((settings.climbWindows || settings.watchActivity !== false) && !app.isQuitting) setTimeout(startWindowWatch, 15000);
   });
 }
-function stopWindowWatch() { if (winHelper) { winHelper.kill(); winHelper = null; } send('windows', []); }
+function stopWindowWatch() {
+  if (winHelper && settings.watchActivity === false && !settings.climbWindows) { winHelper.kill(); winHelper = null; }
+  lastWinsJson = ''; send('windows', []);
+}
 function appName(title) {
   const parts = String(title || '').split(/\s[-–—|]\s/).map(x => x.trim()).filter(Boolean);
   return (parts[parts.length - 1] || 'window').slice(0, 40);
 }
 function onWindows(line) {
-  if (line === lastWinsJson) return;
-  lastWinsJson = line;
-  let list; try { list = JSON.parse(line); } catch { return; }
+  let data; try { data = JSON.parse(line); } catch { return; }
+  const list = Array.isArray(data) ? data : data.wins || [];
+  if (!Array.isArray(data)) trackActivity(data.fgTitle || '', +data.idle || 0);
+  if (!settings.climbWindows) return;
+  const winsJson = JSON.stringify(list);
+  if (winsJson === lastWinsJson) return;
+  lastWinsJson = winsJson;
   const b = screen.getPrimaryDisplay().bounds;
   const toDip = r => (screen.screenToDipRect ? screen.screenToDipRect(null, r) : r);
   const out = list.map(w => {
@@ -410,6 +419,135 @@ function onWindows(line) {
     return { id: w.id, z: w.z, x: r.x - b.x, y: r.y - b.y, w: r.width, h: r.height, max: !!w.max, app: appName(w.t) };
   }).filter(w => w.x < b.width && w.x + w.w > 0 && w.y < b.height && w.y + w.h > 0);
   send('windows', out);
+}
+
+// ---------- what you're doing (from the active window's title) ----------
+// Only window titles are used, never what's inside the windows. It all stays on this PC.
+const segments = [];      // [{ label, kind, start, end }]
+let current = null, idleSec = 0;
+const ENTERTAINMENT = /youtube|netflix|prime video|hotstar|jiocinema|instagram|reddit|twitter|\bx\.com|facebook|twitch|9gag|crunchyroll|anime|spotify/i;
+const GAMES = /eve online|monster hunter|battle cats|steam|epic games|albion|valorant|minecraft|genshin/i;
+const CODE = /visual studio code|vs code|pycharm|intellij|cursor|jupyter|powershell|command prompt|terminal|windows terminal|anaconda|notepad\+\+|sublime|vim/i;
+const STUDY = /leetcode|codeforces|codechef|geeksforgeeks|hackerrank|atcoder|interviewbit|striver|takeuforward|docs|documentation|stack overflow|mdn|w3schools|kaggle|coursera|udemy|nptel|arxiv|wikipedia|claude|chatgpt|gemini/i;
+const CREATE = /obs|warudo|davinci|resolve|blender|tripo|premiere|canva|figma|photoshop/i;
+const BROWSERS = /\s[-–—]\s(google chrome|microsoft edge|mozilla firefox|brave|opera)$/i;
+
+function scrub(title) {
+  return String(title || '')
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '')          // email addresses
+    .replace(/\(\d+\)\s*/g, '')                       // unread counters
+    .replace(/\b\d{5,}\b/g, '')                       // long numbers
+    .replace(/\s+/g, ' ').trim().slice(0, 90);
+}
+function describe(title) {
+  const t = scrub(title);
+  if (!t) return null;
+  const page = t.replace(BROWSERS, '');
+  const kind = ENTERTAINMENT.test(t) ? 'entertainment' : GAMES.test(t) ? 'game' : CODE.test(t) ? 'coding'
+    : STUDY.test(t) ? 'study' : CREATE.test(t) ? 'creating' : /whatsapp|telegram|discord|slack|teams|gmail|outlook/i.test(t) ? 'messages' : 'other';
+  // for chat and mail apps, only the app name: their titles can contain other people's names
+  const label = kind === 'messages' ? (t.match(/whatsapp|telegram|discord|slack|teams|gmail|outlook/i)[0]) : page;
+  return { label, kind };
+}
+function trackActivity(fgTitle, idle) {
+  idleSec = idle;
+  const now = Date.now();
+  const d = idle > 300 ? { label: 'away from the PC', kind: 'away' } : describe(fgTitle);
+  if (!d) return;
+  if (!current || current.label !== d.label) {
+    if (current) { current.end = now; segments.push(current); }
+    const prev = current;
+    current = { ...d, start: now };
+    onSwitch(prev, current);
+    while (segments.length && now - segments[0].end > 3 * 3600e3) segments.shift();
+  }
+}
+const mins = ms => Math.round(ms / 60000);
+function summary(windowMin = 45) {
+  const now = Date.now(), from = now - windowMin * 60000, by = new Map();
+  for (const sgm of [...segments, current && { ...current, end: now }].filter(Boolean)) {
+    const ms = Math.min(sgm.end, now) - Math.max(sgm.start, from);
+    if (ms > 0) by.set(sgm.label, { kind: sgm.kind, ms: (by.get(sgm.label)?.ms || 0) + ms });
+  }
+  return [...by.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 5)
+    .map(([label, v]) => `${label} (${v.kind}, ${mins(v.ms)} min)`).join('; ');
+}
+function activityNote() {
+  if (!current || settings.watchActivity === false) return '';
+  return `\n\nWhat the keeper is doing (from window titles only):\nRight now: ${current.label} (${current.kind}) for ${mins(Date.now() - current.start)} minutes.` +
+    `\nLast 45 minutes: ${summary(45) || 'nothing yet'}.`;
+}
+function minutesOfKind(kind, windowMin) {
+  const now = Date.now(), from = now - windowMin * 60000;
+  return mins([...segments, current && { ...current, end: now }].filter(s => s && s.kind === kind)
+    .reduce((a, s) => a + Math.max(0, Math.min(s.end, now) - Math.max(s.start, from)), 0));
+}
+
+// ---------- advice ----------
+const ADVICE_STYLE = `You are Alcom, an ancient deep-ocean warden who lives as a small 3D figure on your keeper's desktop.
+Your keeper is a computer science student in India preparing for campus placements (DSA, projects like an LLM inference engine, core CS subjects), who also makes YouTube videos and plays games.
+You can see only the TITLES of their windows, not what is inside them.
+Say ONE piece of specific, practical, correct advice about what they are doing right now, in your voice: dry, ancient, a little smug, loyal.
+Be concrete: name the technique, data structure, shortcut, command, study method or next step. If they are on a coding problem, suggest an approach to try or a debugging step. If they are reading docs or a tutorial, suggest how to make it stick. If they are drifting on entertainment, steer them back to their quests. If they have been at one thing a long time, suggest a short break.
+You may add one short odd remark from the deep, but the advice must come first and must be real.
+At most 2 sentences and 45 words. No quotation marks, no emojis, no asterisks. Never read out names of people, email addresses or message contents. Do not invent details you cannot see; if unsure, keep the advice general but still useful.`;
+
+let lastAdvice = 0, lastNudge = 0;
+async function writeAdvice(reason) {
+  if (Date.now() < ollamaDownUntil) return null;
+  let model = settings.ollamaModel;
+  if (!model) { const l = await ollamaModels(); if (!l.ok || !l.models.length) return null; model = l.models[0]; }
+  try {
+    const res = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model, stream: false, keep_alive: '30m',
+        options: { temperature: 0.7, num_predict: 110 },
+        messages: [
+          { role: 'system', content: ADVICE_STYLE + activityNote() + (lineContext ? `\n\nAlso:\n${lineContext}` : '') },
+          { role: 'user', content: `Why you are speaking up now: ${reason}\nDo not repeat these recent lines:\n${recent.slice(-5).map(l => '- ' + l).join('\n')}\nAlcom's advice:` },
+        ],
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    let t = (data.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^(alcom|advice)\s*:\s*/i, '')
+      .replace(/^["'“”]+|["'“”]+$/g, '').replace(/\*[^*]*\*/g, '').replace(/\s*\n+\s*/g, ' ').trim();
+    if (t.length > 320) t = t.slice(0, 320).replace(/\s+\S*$/, '') + '…';
+    if (t.length < 8) return null;
+    remember(t);
+    return t;
+  } catch { return null; }
+}
+async function giveAdvice(reason, { urgent = false } = {}) {
+  if (settings.watchActivity === false || !win || !win.isVisible()) return;
+  lastAdvice = Date.now();
+  const text = await writeAdvice(reason);
+  if (text) send('advice', { text, urgent });
+}
+// Instant reasons to speak: drifting to entertainment during a dive.
+function onSwitch(prev, cur) {
+  if (settings.watchActivity === false) return;
+  if (cur.kind === 'entertainment' && mateState.diving && Date.now() - lastNudge > 5 * 60000) {
+    lastNudge = Date.now();
+    giveAdvice(`They are in the middle of a focus dive but just switched to ${cur.label}. Order them back to work, and suggest how to stay focused.`, { urgent: true });
+  }
+}
+// Every minute: is there something worth saying?
+function adviceTick() {
+  if (settings.watchActivity === false || !current || current.kind === 'away' || idleSec > 120) return;
+  const now = Date.now(), here = mins(now - current.start), gap = (settings.adviceMinutes || 8) * 60000;
+  if (current.kind === 'entertainment' && here >= 15 && now - lastNudge > 15 * 60000) {
+    lastNudge = now; return giveAdvice(`They have been on ${current.label} for ${here} minutes.`);
+  }
+  if ((current.kind === 'coding' || current.kind === 'study') && minutesOfKind(current.kind, 120) >= 90 && now - lastNudge > 45 * 60000) {
+    lastNudge = now; return giveAdvice(`They have been working for over 90 minutes with few breaks. Suggest a short break and how to use it well.`);
+  }
+  if (now - lastAdvice < gap) return;
+  if (current.kind === 'game' && now - lastAdvice < gap * 3) return;     // fewer interruptions while gaming
+  if (here >= 30 && (current.kind === 'coding' || current.kind === 'study')) return giveAdvice(`They have been on ${current.label} for ${here} minutes; they may be stuck.`);
+  giveAdvice('A routine check-in on what they are doing.');
 }
 
 function toggleVisible() {
@@ -460,6 +598,7 @@ function buildMenu() {
     { label: 'Walk around', type: 'checkbox', checked: settings.walking, click: m => { settings.walking = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Speak lines out loud', type: 'checkbox', checked: settings.voice, click: m => { settings.voice = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Size', submenu: ['small', 'medium', 'large', 'huge'].map(s => ({ label: s[0].toUpperCase() + s.slice(1), type: 'radio', checked: settings.size === s, click: () => setSize(s) })) },
+    { label: 'Watch what I do and give advice', type: 'checkbox', checked: settings.watchActivity !== false, click: m => { settings.watchActivity = m.checked; saveSettings(); send('settings', publicSettings()); if (m.checked) startWindowWatch(); else stopWindowWatch(); } },
     { label: 'Climb on my windows', type: 'checkbox', checked: settings.climbWindows, click: m => { settings.climbWindows = m.checked; saveSettings(); send('settings', publicSettings()); if (m.checked) startWindowWatch(); else stopWindowWatch(); } },
     { label: 'Call him back to the taskbar', click: () => send('summon') },
     { type: 'separator' },
@@ -500,7 +639,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows'];
+  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -594,7 +733,7 @@ async function writeLine(kind, vars, context) {
         model, stream: false, keep_alive: '30m',
         options: { temperature: 1.0, top_p: 0.95, num_predict: 70, repeat_penalty: 1.15 },
         messages: [
-          { role: 'system', content: LINE_STYLE + (context ? `\n\nWhat you know right now:\n${context}` : '') },
+          { role: 'system', content: LINE_STYLE + (context ? `\n\nWhat you know right now:\n${context}` : '') + activityNote() },
           { role: 'user', content: `Situation: ${situation}${avoid ? `\nDo not repeat or closely copy these recent lines:\n${avoid}` : ''}\nAlcom's line:` },
         ],
       }),
@@ -705,6 +844,8 @@ app.whenReady().then(() => {
   // start writing a stock of fresh reactions once the app has settled
   setTimeout(refill, 8000);
   setTimeout(startWindowWatch, 3000);
+  setInterval(adviceTick, 60000);
+  if (process.env.ALCOM_TEST) global.__alcomTest = { onWindows, adviceTick, giveAdvice, summary, activityNote, mateState: () => mateState };
 
   globalShortcut.register('Control+Alt+A', toggleVisible);
   globalShortcut.register('Control+Alt+C', showChat);
