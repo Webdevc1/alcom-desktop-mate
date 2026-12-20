@@ -477,6 +477,8 @@ function refreshTray() {
 // ---------- IPC ----------
 ipcMain.on('set-ignore', (_e, ignore) => { if (win) win.setIgnoreMouseEvents(!!ignore, { forward: true }); });
 ipcMain.on('focus', () => { if (win) win.focus(); });
+// the taskbar likes to cover his dangling legs; put him back on top (without taking focus)
+ipcMain.on('raise', () => { if (win && win.isVisible()) win.moveTop(); });
 ipcMain.on('context-menu', () => { if (win) buildMenu().popup({ window: win }); });
 ipcMain.on('mate-state', (_e, s) => { mateState = { ...mateState, ...s }; refreshTray(); });
 ipcMain.on('notify', (_e, { title, body }) => {

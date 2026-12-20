@@ -603,7 +603,7 @@ function decide() {
   const t = now();
   if (me.mode === 'sit' && t > me.until) { me.mode = 'idle'; me.until = t + rand(1500, 4000); return; }
   if (me.mode !== 'idle' || t < me.until || !chat.classList.contains('hidden')) return;
-  if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; return; }
+  if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; return; }
   if (t > nextMuseAt && bubble.classList.contains('hidden')) {
     // an idle thought every few minutes, written fresh for this moment
     nextMuseAt = t + rand(2 * MIN, 4 * MIN);
@@ -626,7 +626,7 @@ function decide() {
       me.target = end; me.mode = 'walk'; return;
     }
     if (roam && r < 0.4) { me.target = rand(L.a, L.b); me.mode = 'walk'; return; }
-    if (r < 0.75) { me.mode = 'sit'; alcom.setFacing(0); me.until = t + rand(12000, 35000); if (chance(0.25)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.75) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(12000, 35000); if (chance(0.25)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
   } else {
     if (roam && settings.climbWindows !== false && r < 0.3 && planWindowTrip()) return;
     if (roam && r < 0.55) {
@@ -634,7 +634,7 @@ function decide() {
       do { target = clamp(me.x + rand(-450, 450), w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 120 && ++n < 10);
       me.target = target; me.mode = 'walk'; return;
     }
-    if (r < 0.8) { me.mode = 'sit'; alcom.setFacing(0); me.until = t + rand(10000, 30000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.8) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(10000, 30000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
   }
   if (r < 0.9) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
   alcom.setFacing(0);
@@ -756,6 +756,7 @@ function frame(t) {
   if (me.moodUntil && now() > me.moodUntil) { me.moodUntil = 0; alcom.setExpression(baseExpr()); }
   if (!me.moodUntil && alcom.expression !== baseExpr()) alcom.setExpression(baseExpr());
 
+  if ((me.mode === 'sit' || me.mode === 'sleep') && !me.surface && bridge.raise && now() - (me.raisedAt || 0) > 2000) { me.raisedAt = now(); bridge.raise(); }
   decide();
   voice.tick();
   alcom.update(dt);
