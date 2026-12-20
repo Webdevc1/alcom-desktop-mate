@@ -43,6 +43,9 @@ const DEFAULTS = {
   activeHours: [9, 23],     // nags only between these hours
   diveMinutes: 45,
   claudeModel: DEFAULT_CLAUDE_MODEL,
+  brain: 'ollama',          // ollama (free, on this PC) | claude (API key)
+  ollamaUrl: 'http://127.0.0.1:11434',
+  ollamaModel: '',          // empty = first model Ollama has installed
   abyssalSave: null,        // JSON file with your quests
   apiKeyEnc: null,
   apiKeyPlain: null,        // only used if Windows encryption is unavailable
@@ -233,6 +236,56 @@ Personality: dry, ancient, a little condescending ("surface-dweller"), but loyal
 Style: you speak in a small speech panel, so keep replies short: 1-4 sentences unless they ask for detail or code. When they ask a technical question, answer it correctly and plainly first, then add personality.
 Never claim to have done things on their computer; you can only talk, and start or stop dives when they press the buttons.`;
 
+// ---------- Ollama (free, runs on this PC's GPU) ----------
+async function ollamaModels() {
+  try {
+    const res = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/tags', { signal: AbortSignal.timeout(4000) });
+    const data = await res.json();
+    return { ok: true, models: (data.models || []).map(m => m.name) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
+async function askOllama(messages, context) {
+  const base = settings.ollamaUrl.replace(/\/$/, '');
+  let model = settings.ollamaModel;
+  if (!model) {
+    const list = await ollamaModels();
+    if (!list.ok) return { error: 'ollama-down' };
+    if (!list.models.length) return { error: 'ollama-empty' };
+    model = list.models[0];
+  }
+  try {
+    const res = await fetch(base + '/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model, stream: false, keep_alive: '30m',
+        options: { temperature: 0.8, num_predict: 500 },
+        messages: [
+          { role: 'system', content: ALCOM_SYSTEM + LOCAL_STYLE + (context ? `\n\nRight now:\n${context}` : '') },
+          ...messages.slice(-16),
+        ],
+      }),
+      signal: AbortSignal.timeout(180000),   // the first message loads the model into the GPU
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data.error || `HTTP ${res.status}`;
+      return { error: /not found|pull/i.test(msg) ? 'ollama-model' : 'api', message: msg, model };
+    }
+    let text = data.message?.content || '';
+    text = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    return { text: text || '...', model };
+  } catch (e) {
+    if (/ECONNREFUSED|fetch failed/i.test(e.message + (e.cause?.code || ''))) return { error: 'ollama-down' };
+    return { error: 'network', message: e.message };
+  }
+}
+
+// Small local models drift; remind them how to sound.
+const LOCAL_STYLE = `
+Keep every reply short and in Alcom's voice: dry, ancient, a little smug, but on their side. Do not use emojis. Do not describe your own actions in asterisks.`;
+
 async function askClaude(messages, context) {
   const key = getKey();
   if (!key) return { error: 'no-key' };
@@ -374,13 +427,14 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel'];
+  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
 });
 ipcMain.handle('set-key', (_e, key) => { setKey(key); return publicSettings(); });
-ipcMain.handle('ask', (_e, { messages, context }) => askClaude(messages, context));
+ipcMain.handle('ask', (_e, { messages, context }) => settings.brain === 'claude' ? askClaude(messages, context) : askOllama(messages, context));
+ipcMain.handle('ollama-models', () => ollamaModels());
 ipcMain.handle('abyssal', () => readAbyssal());
 ipcMain.handle('choose-model', () => chooseModel());
 ipcMain.handle('choose-abyssal', () => chooseAbyssal());

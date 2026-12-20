@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('alcomBridge', {
   saveSettings: patch => ipcRenderer.invoke('save-settings', patch),
   setKey: key => ipcRenderer.invoke('set-key', key),
   ask: (messages, context) => ipcRenderer.invoke('ask', { messages, context }),
+  ollamaModels: () => ipcRenderer.invoke('ollama-models'),
   abyssal: () => ipcRenderer.invoke('abyssal'),
   chooseModel: () => ipcRenderer.invoke('choose-model'),
   chooseAbyssal: () => ipcRenderer.invoke('choose-abyssal'),

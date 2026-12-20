@@ -344,9 +344,10 @@ function openChat() {
   chat.classList.remove('hidden');
   showSettings(false);
   if (!log.children.length) addMsg('alcom', pick(LINES.chatOpen) + (diving() ? ` You have ${fmt(state.diveEnd - now())} left on this dive, by the way.` : ''));
-  if (!settings.hasKey) { addMsg('sys', LINES.noKey); showSettings(true); }
+  const ready = settings.brain !== 'claude' || settings.hasKey;
+  if (!ready) { addMsg('sys', LINES.noKey); showSettings(true); }
   place(); setIgnore(false); bridge.focus();
-  setTimeout(() => (settings.hasKey ? input : $('keyInput')).focus(), 50);
+  setTimeout(() => (ready ? input : $('keyInput')).focus(), 50);
 }
 function closeChat() { chat.classList.add('hidden'); setIgnore(true); }
 
@@ -368,15 +369,20 @@ async function sendChat(text) {
   thinking = true;
   const dots = addMsg('alcom typing', '<span></span><span></span><span></span>', true);
   me.oneShot = 'think'; me.oneShotUntil = now() + 60000; alcom.setPose('think', true);
+  const slow = setTimeout(() => { if (settings.brain !== 'claude') dots.insertAdjacentHTML('beforeend', '<div class="hint" style="margin:6px 0 0">Waking up the model. The first message takes a while.</div>'); log.scrollTop = log.scrollHeight; }, 6000);
   const res = await bridge.ask(history, context());
+  clearTimeout(slow);
   dots.remove(); thinking = false; me.oneShot = null;
   if (res.error) {
     history.pop();
     const msg = res.error === 'no-key' ? LINES.noKey
       : res.error === 'bad-key' ? 'That key was rejected. Check it in the gear menu.'
+      : res.error === 'ollama-down' ? 'I can\'t reach Ollama. Is it installed and running? Look for the llama icon near the clock, or start Ollama from the Start menu.'
+      : res.error === 'ollama-empty' ? 'Ollama is running but has no models yet. Open a terminal and run:  ollama pull llama3.1:8b'
+      : res.error === 'ollama-model' ? `Ollama doesn't have "${res.model}". Run  ollama pull ${res.model}  or pick another model in the gear menu.`
       : `The signal from the surface broke: ${res.message || res.error}`;
     addMsg('sys', msg);
-    if (res.error !== 'network' && res.error !== 'api') showSettings(true);
+    if (['no-key', 'bad-key', 'ollama-model'].includes(res.error)) showSettings(true);
     mood('sad', 2);
     return;
   }
@@ -413,6 +419,9 @@ function showSettings(on) {
   document.querySelector('.actions').classList.toggle('hidden', on);
   $('form').classList.toggle('hidden', on);
   if (on) {
+    $('brainSelect').value = settings.brain || 'ollama';
+    showBrainBox();
+    loadOllamaModels();
     $('keyInput').value = '';
     $('keyInput').placeholder = settings.hasKey ? 'Saved ✓ (paste a new one to replace)' : 'sk-ant-…';
     $('modelInput').value = settings.claudeModel || 'claude-sonnet-5-5';
@@ -425,6 +434,8 @@ $('saveSettings').onclick = async () => {
   const key = $('keyInput').value.trim();
   if (key) settings = await bridge.setKey(key);
   settings = await bridge.saveSettings({
+    brain: $('brainSelect').value,
+    ollamaModel: $('ollamaModel').value || '',
     claudeModel: $('modelInput').value.trim() || 'claude-sonnet-5-5',
     diveMinutes: clamp(+$('diveInput').value || 45, 5, 180),
     nagMinutes: clamp(+$('nagInput').value || 90, 15, 600),
@@ -434,6 +445,24 @@ $('saveSettings').onclick = async () => {
   addMsg('sys', key ? 'Key saved.' : 'Settings saved.');
   input.focus();
 };
+function showBrainBox() {
+  const ollama = $('brainSelect').value === 'ollama';
+  $('ollamaBox').classList.toggle('hidden', !ollama);
+  $('claudeBox').classList.toggle('hidden', ollama);
+}
+async function loadOllamaModels() {
+  const sel = $('ollamaModel'), hint = $('ollamaHint');
+  hint.textContent = 'Checking Ollama…';
+  const r = bridge.ollamaModels ? await bridge.ollamaModels() : { ok: false, error: 'preview' };
+  sel.innerHTML = '';
+  if (!r.ok) { hint.textContent = 'Ollama isn\'t running. Install it from ollama.com, then run  ollama pull llama3.1:8b  and press Refresh.'; return; }
+  if (!r.models.length) { hint.textContent = 'Ollama is running but has no models. Run  ollama pull llama3.1:8b  in a terminal, then press Refresh.'; return; }
+  for (const m of r.models) { const o = document.createElement('option'); o.value = o.textContent = m; sel.appendChild(o); }
+  sel.value = r.models.includes(settings.ollamaModel) ? settings.ollamaModel : r.models[0];
+  hint.textContent = `Ollama is running with ${r.models.length} model${r.models.length > 1 ? 's' : ''}. Free, and nothing leaves this PC.`;
+}
+$('brainSelect').onchange = showBrainBox;
+$('ollamaRefresh').onclick = loadOllamaModels;
 $('pickModel').onclick = () => bridge.chooseModel();
 $('pickSave').onclick = () => bridge.chooseAbyssal();
 
@@ -556,7 +585,7 @@ addEventListener('resize', () => { W = innerWidth; H = innerHeight; place(); });
 // ---------- browser preview (no Electron) ----------
 function devBridge() {
   const q = new URLSearchParams(location.search);
-  let s = { size: q.get('size') || 'medium', walking: q.get('walk') !== '0', voice: false, nagMinutes: 90, activeHours: [9, 23], diveMinutes: 45, claudeModel: 'claude-sonnet-5-5', hasKey: q.get('key') !== '0' };
+  let s = { size: q.get('size') || 'medium', walking: q.get('walk') !== '0', voice: false, nagMinutes: 90, activeHours: [9, 23], diveMinutes: 45, claudeModel: 'claude-sonnet-5-5', brain: 'ollama', hasKey: q.get('key') !== '0' };
   const quests = [{ title: 'DSA: 3 problems', done: true }, { title: 'Workout', done: false }, { title: 'MyShell: pipes', done: false }, { title: 'Record a video', done: false }];
   return {
     init: async () => ({ settings: s, workArea: { x: 0, y: 0, width: innerWidth, height: innerHeight }, model: q.get('model') ? { main: q.get('model'), name: q.get('model'), anims: {}, rigAnims: q.get('anims') } : null, state: {}, abyssal: { linked: true, quests } }),
@@ -567,6 +596,7 @@ function devBridge() {
     setKey: async () => (s = { ...s, hasKey: true }),
     ask: async m => { await new Promise(r => setTimeout(r, 700)); return { text: `(Preview mode, no Claude here.) You said: "${m.at(-1).content}". In the real app I answer properly.` }; },
     abyssal: async () => ({ linked: true, quests }),
+    ollamaModels: async () => (q.get('ollama') === '0' ? { ok: false } : { ok: true, models: ['llama3.1:8b', 'qwen2.5-coder:7b'] }),
     chooseModel: async () => { }, chooseAbyssal: async () => { },
     onCmd(fn) { window.__cmd = fn; }, onWorkArea() { },
   };
