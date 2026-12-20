@@ -495,6 +495,8 @@ function showSettings(on) {
   if (on) {
     $('voiceOn').checked = !!settings.voice;
     $('liveOn').checked = settings.liveLines !== false;
+    $('adviceOn').checked = settings.watchActivity !== false;
+    $('adviceMin').value = settings.adviceMinutes || 8;
     $('museOn').checked = settings.speakMusings !== false;
     if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
     $('voiceSelect').value = settings.ttsVoice || 'bm_george';
@@ -517,6 +519,8 @@ $('saveSettings').onclick = async () => {
     brain: $('brainSelect').value,
     voice: $('voiceOn').checked,
     liveLines: $('liveOn').checked,
+    watchActivity: $('adviceOn').checked,
+    adviceMinutes: clamp(+$('adviceMin').value || 8, 3, 60),
     speakMusings: $('museOn').checked,
     ttsVoice: $('voiceSelect').value,
     voiceEffect: $('effectSelect').value,
@@ -836,6 +840,17 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'open-settings': openChat(); showSettings(true); break;
     case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; me.surface = null; me.plan = null; break;
     case 'windows': onWindows(payload); break;
+    case 'advice': {
+      const { text, urgent } = payload || {};
+      if (!text) break;
+      if (!chat.classList.contains('hidden')) { addMsg('alcom', text); if (settings.voice) speak(text); break; }
+      if (!bubble.classList.contains('hidden') && bubble.querySelector('.btns').children.length) break;   // a nag is waiting
+      if (me.mode === 'sleep') me.mode = baseMode();
+      if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
+      if (!['climb', 'mantle', 'fall', 'held'].includes(me.mode)) { alcom.setFacing(0); oneShot('think', 2.5); }
+      say(text, { expr: urgent ? 'breach' : 'focused', ms: clamp(4000 + text.length * 55, 6000, 16000) });
+      break;
+    }
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
     case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old shell.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'There. That is more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
     case 'abyssal': onAbyssal(payload); break;

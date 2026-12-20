@@ -1,5 +1,6 @@
-# Reports where open windows are, twice a second, as one JSON line each time.
-# Alcom uses this to climb, sit on and ride your windows. Read-only: it never touches them.
+# Reports where open windows are, which one you're using, and how long since you last
+# touched the mouse or keyboard, as one JSON line about twice a second.
+# Alcom uses this to climb your windows and to give advice. Read-only: it never touches them.
 param([uint32]$SkipPid = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
@@ -18,6 +19,9 @@ public static class AlcomWins {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] static extern IntPtr SetProcessDpiAwarenessContext(IntPtr v);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
@@ -37,7 +41,15 @@ public static class AlcomWins {
   }
 
   public static string Get(uint skipPid) {
-    var sb = new StringBuilder("[");
+    // what you're using right now, and for how long the PC has had no input
+    IntPtr fg = GetForegroundWindow();
+    uint fgPid; GetWindowThreadProcessId(fg, out fgPid);
+    var ft = new StringBuilder(256);
+    if (fgPid != skipPid) GetWindowText(fg, ft, 256);
+    var li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    long idleMs = GetLastInputInfo(ref li) ? (long)(uint)(Environment.TickCount - (int)li.dwTime) : 0;
+    var sb = new StringBuilder("{\"fg\":\"").Append(fg.ToInt64()).Append("\",\"fgTitle\":\"").Append(Esc(ft.ToString()))
+      .Append("\",\"idle\":").Append(idleMs / 1000).Append(",\"wins\":[");
     bool first = true; int z = 0;
     EnumWindows(delegate (IntPtr h, IntPtr l) {
       if (!IsWindowVisible(h) || IsIconic(h)) return true;
@@ -64,7 +76,7 @@ public static class AlcomWins {
         .Append(",\"t\":\"").Append(Esc(t.ToString())).Append("\"}");
       return true;
     }, IntPtr.Zero);
-    return sb.Append("]").ToString();
+    return sb.Append("]}").ToString();
   }
 }
 "@
