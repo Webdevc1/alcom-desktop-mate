@@ -422,7 +422,7 @@ export class Alcom {
       if (t > this.blinkAt) { const k = t - this.blinkAt; v = k < 0.06 ? k / 0.06 : k < 0.14 ? 1 - (k - 0.06) / 0.08 : 0; if (k > 0.14) this.blinkAt = t + 2.5 + Math.random() * 3; }
       em.setValue('blink', v);
     }
-    if (em.getExpression('aa')) em.setValue('aa', this.talkUntil > performance.now() ? (0.5 + 0.5 * Math.sin(t * 22)) * 0.8 : 0);
+    if (em.getExpression('aa')) em.setValue('aa', this.mouth > 0.02 ? this.mouth : this.talkUntil > performance.now() ? (0.5 + 0.5 * Math.sin(t * 22)) * 0.8 : 0);
     em.update();
     if (this.vrm.springBoneManager) this.vrm.springBoneManager.update(dt);
   }
