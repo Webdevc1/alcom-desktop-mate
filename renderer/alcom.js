@@ -8,7 +8,8 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { hasMixamoRig, prepareArmor, buildSource, playClip, driveArmor } from './armorRig.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+import { hasMixamoRig, prepareArmor, buildSource, playClip, driveArmor, matchRest } from './armorRig.js';
 
 const ANIM_WORDS = {
   idle: ['idle', 'breath', 'stand'],
@@ -93,7 +94,7 @@ export class Alcom {
 
   clearBody() {
     for (const c of [...this.turn.children]) this.turn.remove(c);
-    this.mixer = null; this.clips = {}; this.current = null; this.parts = null; this.rig = null; this.anim = null;
+    this.mixer = null; this.clips = {}; this.current = null; this.parts = null; this.rig = null; this.anim = null; this.vrm = null;
   }
 
   async load(model) {
@@ -102,13 +103,22 @@ export class Alcom {
     const draco = new DRACOLoader(); draco.setDecoderPath('../node_modules/three/examples/jsm/libs/draco/gltf/');
     const ktx2 = new KTX2Loader().setTranscoderPath('../node_modules/three/examples/jsm/libs/basis/').detectSupport(this.renderer);
     loader.setDRACOLoader(draco); loader.setKTX2Loader(ktx2); loader.setMeshoptDecoder(MeshoptDecoder);
+    loader.register(parser => new VRMLoaderPlugin(parser));
 
     let gltf;
     try { gltf = await loader.loadAsync(model.main); }
     catch (e) { console.error('model load failed', e); this.buildPlaceholder(); return 'placeholder'; }
 
     this.clearBody();
-    const body = gltf.scene;
+    // VRM (Alcom from Warudo): we drive the bones ourselves and use its expressions.
+    const vrm = gltf.userData.vrm || null;
+    if (vrm) {
+      VRMUtils.rotateVRM0(vrm);
+      if (vrm.humanoid) vrm.humanoid.autoUpdateHumanBones = false;
+      this.vrm = vrm;
+    }
+    const body = vrm ? vrm.scene : gltf.scene;
+    body.traverse(o => { if (o.isMesh && o.geometry?.attributes?.tangent) o.geometry.deleteAttribute('tangent'); });
 
     // Abyssal warden armor + shared anims.glb: retarget the clips onto this set.
     if (model.rigAnims && hasMixamoRig(body)) {
@@ -125,6 +135,7 @@ export class Alcom {
           this.animCache = { url: model.rigAnims, S: buildSource(g) };
         }
         this.anim = this.animCache.S;
+        if (this.anim) matchRest(this.rig, this.anim);
       } catch (e) { console.warn('anims load failed', e); this.anim = null; }
       this.clips = {};
       if (this.anim) for (const k of Object.keys(this.anim.clips)) this.clips[k] = this.anim.clips[k];
@@ -259,6 +270,14 @@ export class Alcom {
 
   setExpression(name) {
     this.expression = name;
+    if (this.vrm?.expressionManager) {
+      const em = this.vrm.expressionManager;
+      for (const n of ['happy', 'angry', 'sad', 'surprised', 'relaxed', 'breach', 'focused', 'blink']) if (em.getExpression(n)) em.setValue(n, 0);
+      const map = { sleep: 'blink', normal: null };
+      const target = name in map ? map[name] : name;
+      if (target && em.getExpression(target)) em.setValue(target, 1);
+      return;
+    }
     const P = this.parts; if (!P) return;
     const color = name === 'breach' || name === 'angry' ? RED : CYAN;
     for (const m of [...P.eyes, ...P.brows, P.mouth]) m.material.color.setHex(color);
@@ -343,6 +362,7 @@ export class Alcom {
     m.scale.set(1 + (1 - sy) * 0.5, sy, 1 + (1 - sy) * 0.5);
 
     if (this.parts) this.animatePlaceholder(dt);
+    if (this.vrm) this.animateVrm(dt);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -393,6 +413,22 @@ export class Alcom {
     }
   }
 
+  // Blinks and a talking mouth on the VRM's own expressions.
+  animateVrm(dt) {
+    const em = this.vrm.expressionManager; if (!em) return;
+    const t = this.t;
+    if (em.getExpression('blink') && (this.expression === 'normal' || this.expression === 'focused')) {
+      let v = 0;
+      if (t > this.blinkAt) { const k = t - this.blinkAt; v = k < 0.06 ? k / 0.06 : k < 0.14 ? 1 - (k - 0.06) / 0.08 : 0; if (k > 0.14) this.blinkAt = t + 2.5 + Math.random() * 3; }
+      em.setValue('blink', v);
+    }
+    if (em.getExpression('aa')) em.setValue('aa', this.talkUntil > performance.now() ? (0.5 + 0.5 * Math.sin(t * 22)) * 0.8 : 0);
+    em.update();
+    if (this.vrm.springBoneManager) this.vrm.springBoneManager.update(dt);
+  }
+
+  talk(ms) { this.talkUntil = performance.now() + ms; }
+
   // Is there a visible pixel of Alcom near (x, y) in canvas CSS pixels?
   hit(x, y) {
     if (x < 0 || y < 0 || x > this.w || y > this.h) return false;
@@ -401,6 +437,7 @@ export class Alcom {
     const r = 4;
     const px = Math.round(x * dpr) - r, py = Math.round((this.h - y) * dpr) - r;
     const buf = new Uint8Array((r * 2) * (r * 2) * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.readPixels(Math.max(0, px), Math.max(0, py), r * 2, r * 2, gl.RGBA, gl.UNSIGNED_BYTE, buf);
     for (let i = 3; i < buf.length; i += 4) if (buf[i] > 24) return true;
     return false;

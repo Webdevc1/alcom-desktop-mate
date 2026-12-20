@@ -8,6 +8,7 @@
     "start": "electron ."
   },
   "dependencies": {
+    "@pixiv/three-vrm": "^3.6.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

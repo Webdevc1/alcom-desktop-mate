@@ -64,15 +64,17 @@ export function buildSource(g) {
   const all = {}, order = [], parentOf = {};
   scene.traverse(o => { if (/^mixamorig/.test(o.name) && !all[o.name.slice(9)]) { const n = o.name.slice(9); all[n] = o; order.push(n); } });
   const hips = all.Hips; if (!hips) return null;
-  const restInv = {};
+  const restInv = {}, restDir = {};
   for (const n of order) {
+    const kid = all[n].children.find(c => /^mixamorig/.test(c.name));
+    if (kid) restDir[n] = kid.getWorldPosition(new THREE.Vector3()).sub(all[n].getWorldPosition(new THREE.Vector3())).normalize();
     restInv[n] = all[n].getWorldQuaternion(new THREE.Quaternion()).invert();
     if (/^mixamorig/.test(all[n].parent.name)) parentOf[n] = all[n].parent.name.slice(9);
   }
   const clips = {}; g.animations.forEach(c => { clips[c.name] = c; });
   const mixer = new THREE.AnimationMixer(scene);
   const S = {
-    scene, all, order, parentOf, restInv, clips, mixer, actions: {}, cur: null, name: null, rootQ: {},
+    scene, all, order, parentOf, restInv, restDir, clips, mixer, actions: {}, cur: null, name: null, rootQ: {},
     hipsParentQ: hips.parent.getWorldQuaternion(new THREE.Quaternion()), hipsParentM: hips.parent.matrixWorld.clone(),
     hipsRestY: hips.getWorldPosition(new THREE.Vector3()).y,
   };
@@ -112,4 +114,22 @@ export function driveArmor(R, S, dt) {
   B.all.Hips.position.copy(pv.set(B.hipsRest.x, B.hipsRest.y + dy, B.hipsRest.z).applyMatrix4(B.hipsParentInv));
   const pulse = 1.8 + .6 * Math.sin(performance.now() / 430);
   R.glow.forEach(m => { m.emissiveIntensity = pulse; });
+}
+
+// Models rigged in a different rest pose (Alcom is in a T-pose, the clips were made on an
+// A-pose) get their limbs turned to the clips' rest pose first, then the bind data is redone.
+const LIMBS = ['LeftShoulder', 'LeftArm', 'LeftForeArm', 'RightShoulder', 'RightArm', 'RightForeArm', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg'];
+export function matchRest(R, S) {
+  const B = R.bind; if (!B || R.matchedTo === S) return;
+  // undo the relaxed-arm tweak and start from the file's own rest pose
+  for (const n of B.order) B.all[n].quaternion.copy(B.restLocal[n]);
+  R.root.updateMatrixWorld(true);
+  for (const n of LIMBS) {
+    const o = B.all[n], dir = S.restDir[n];
+    const kid = o && o.children.find(c => /^mixamorig/.test(c.name));
+    if (o && kid && dir) aim(o, kid, dir);
+  }
+  R.root.updateMatrixWorld(true);
+  for (const n of B.order) { const o = B.all[n]; B.restQ[n] = o.getWorldQuaternion(new THREE.Quaternion()); B.restLocal[n] = o.quaternion.clone(); }
+  R._tq = null; R.matchedTo = S;
 }
