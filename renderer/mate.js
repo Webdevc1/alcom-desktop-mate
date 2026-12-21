@@ -42,7 +42,7 @@ function report() { bridge.reportState({ diving: diving(), walking: settings.wal
 
 function baseMode() { return diving() ? 'dive' : 'idle'; }
 function basePose() {
-  return { idle: 'idle', walk: 'walk', sit: 'sit', climb: 'climb', mantle: 'climb', held: 'held', fall: 'fall', dive: 'typing', sleep: 'sleep' }[me.mode] || 'idle';
+  return { idle: 'idle', walk: 'walk', sit: 'sit', climb: 'climb', mantle: 'climb', wall: 'climb', cling: 'cling', hang: 'hang', shimmy: 'shimmy', exercise: 'pushups', held: 'held', fall: 'fall', dive: 'typing', sleep: 'sleep' }[me.mode] || 'idle';
 }
 function baseExpr() { return me.mode === 'sleep' ? 'sleep' : diving() ? 'focused' : 'normal'; }
 
@@ -62,7 +62,7 @@ function applySize() {
 
 function place() {
   const [w, h] = size;
-  me.x = clamp(me.x, w * 0.35, W - w * 0.35);
+  me.x = clamp(me.x, w * 0.1, W - w * 0.1);
   const feet = alcom.feetOffsetPx();
   const left = me.x - w / 2;
   const top = H - me.y - h + feet + alcom.seatPx();
@@ -156,7 +156,11 @@ document.addEventListener('mousemove', e => {
 // ---------- drag, throw, poke ----------
 let press = null, pokes = [];
 // ---------- spinning: scroll over him, or Shift + drag sideways ----------
-const canSpin = () => !['climb', 'mantle', 'held', 'fall'].includes(me.mode);
+// modes where he is up in the air, holding on to something
+const AIR = ['climb', 'mantle', 'wall', 'cling', 'hang', 'shimmy'];
+// if he's hanging somewhere, let go so he can do something on the ground
+function letGo() { if (AIR.includes(me.mode)) { me.mode = 'fall'; me.vx = 0; me.vy = 0; me.plan = null; return true; } return false; }
+const canSpin = () => !['held', 'fall', ...AIR].includes(me.mode);
 let spinTotal = [], spinSaid = 0, dizzySaid = 0;
 function addSpin(v) {
   if (!canSpin()) return;
@@ -255,9 +259,9 @@ function poke() {
   if (diving()) { sayLive('pokeDiving', {}, { expr: 'focused', wait: false }); oneShot('hop', 0.5); return; }
   if (pokes.length >= 5) { sayLive('pokeAngry', {}, { expr: 'breach', wait: false }); oneShot('defeated', 1.2); pokes = []; return; }
   sayLive('poke', {}, { expr: Math.random() < 0.5 ? 'happy' : 'surprised', wait: false });
-  oneShot(Math.random() < 0.3 && alcom.hasClip('wave') ? 'wave' : 'hop', 0.9);
+  if (!AIR.includes(me.mode)) oneShot(Math.random() < 0.3 && alcom.hasClip('wave') ? 'wave' : 'hop', 0.9);
   if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
-  if (me.mode !== 'climb' && me.mode !== 'mantle') alcom.setFacing(0);
+  if (!AIR.includes(me.mode)) alcom.setFacing(0);
 }
 
 // ---------- dives ----------
@@ -266,7 +270,8 @@ function startDive(minutes = settings.diveMinutes || 45) {
   state.diveStart = now(); state.diveEnd = now() + minutes * MIN; state.lastDiveStart = now();
   state.diveNotes = {};
   saveState(); report();
-  me.mode = 'dive'; alcom.setFacing(0);
+  if (!letGo()) me.mode = 'dive';   // from up high he drops first, then dives on landing
+  alcom.setFacing(0);
   sayLive('diveStart', { n: minutes }, { expr: 'focused' });
   updateDiveUI();
 }
@@ -350,7 +355,7 @@ function onAbyssal(next) {
     const end = g.start + g.minutes * MIN + (g.pausedMs || 0);
     if (end > now() && !g.pausedAt) {
       state.diveStart = g.start; state.diveEnd = end; state.lastDiveStart = g.start; state.diveFromGame = g.id; state.diveNotes = {};
-      saveState(); report(); me.mode = 'dive'; alcom.setFacing(0); updateDiveUI();
+      saveState(); report(); if (!letGo()) me.mode = 'dive'; alcom.setFacing(0); updateDiveUI();
       sayLive('gameDive', { job: g.job || 'a quest', left: `${Math.round((end - now()) / MIN)} minutes` }, { expr: 'focused' });
     }
   } else if (!g && state.diveFromGame && diving()) {
@@ -383,7 +388,8 @@ async function checkNag() {
   const open = openQuests();
   let fallback = pick(LINES.nag, { n: mins });
   if (open.length) fallback += ' ' + pick(LINES.nagQuests, { q: open.slice(0, 3).map(q => q.title).join(', ') });
-  me.mode = 'idle'; alcom.setFacing(0);
+  if (!letGo()) me.mode = 'idle';
+  alcom.setFacing(0);
   oneShot(alcom.hasClip('pushups') ? 'pushups' : 'think', 4);
   const text = await sayLive('nag', { m: mins, q: open.length ? open.map(q => q.title).join(', ') : 'none listed' }, {
     fallback,
@@ -680,17 +686,75 @@ function decide() {
     if (roam && r < 0.4) { me.target = rand(L.a, L.b); me.mode = 'walk'; return; }
     if (r < 0.75) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(12000, 35000); if (chance(0.25)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
   } else {
-    if (roam && settings.climbWindows !== false && r < 0.3 && planWindowTrip()) return;
-    if (roam && r < 0.55) {
+    // on the taskbar: climb something about a quarter of the time, otherwise mostly stay put and do things
+    if (roam && r < 0.26) {
+      if (settings.climbWindows !== false && chance(0.5) && planWindowTrip()) return;
+      planWallTrip(); return;
+    }
+    if (roam && r < 0.38) {
       let target, n = 0;
-      do { target = clamp(me.x + rand(-450, 450), w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 120 && ++n < 10);
+      do { target = clamp(me.x + rand(-350, 350), w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 100 && ++n < 10);
       me.target = target; me.mode = 'walk'; return;
     }
-    if (r < 0.8) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(10000, 30000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.5) { me.mode = 'sit'; alcom.sitStyle = 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(8000, 20000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.62 && alcom.hasClip('pushups')) {
+      me.mode = 'exercise'; alcom.setFacing(chance(0.5) ? 0.8 : -0.8); me.until = t + rand(4000, 7000);
+      if (chance(0.3)) sayLive('exercise', {}, { timeout: 5000 }); return;
+    }
+    if (r < 0.75) {
+      // look around: turn one way, then the other, then back
+      const dir = chance(0.5) ? 1 : -1;
+      alcom.setFacing(0.8 * dir);
+      setTimeout(() => { if (me.mode === 'idle') alcom.setFacing(-0.8 * dir); }, 1800);
+      setTimeout(() => { if (me.mode === 'idle') alcom.setFacing(0); }, 3600);
+      me.until = t + 4500; return;
+    }
   }
-  if (r < 0.9) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
+  if (r < 0.85) oneShot(alcom.hasClip('wave') ? 'wave' : 'hop', 1);
   alcom.setFacing(0);
-  me.until = t + rand(3000, 8000);
+  me.until = t + rand(6000, 12000);    // just stand there for a bit
+}
+
+// ---------- screen edges: climb the side, hang from the top, shimmy, drop ----------
+const wallX = side => side === 'L' ? size[0] * 0.13 : W - size[0] * 0.13;
+const hangY = () => H - alcom.reachPx() - 2;     // feet height when his hands hold the top of the screen
+function planWallTrip() {
+  const side = me.x < W / 2 ? 'L' : 'R';
+  me.plan = { type: 'wall', side, toTop: chance(0.65), stopAt: rand(0.3, 0.7) * hangY() };
+  me.target = wallX(side); me.mode = 'walk';
+}
+function wallFrame(dt, speed) {
+  const p = me.plan;
+  if (!p) { letGo(); return; }
+  if (me.mode === 'wall') {
+    me.x = wallX(p.side);
+    me.y += speed * 0.7 * dt;
+    if (!p.toTop && me.y >= p.stopAt) { me.mode = 'cling'; me.until = now() + rand(2500, 5000); return; }
+    if (me.y >= hangY()) {
+      me.y = hangY(); me.mode = 'hang'; alcom.setFacing(0); me.until = now() + rand(1500, 3500);
+      if (chance(0.4)) sayLive('hang', {}, { timeout: 5000 });
+    }
+  } else if (me.mode === 'cling') {
+    me.x = wallX(p.side);
+    if (now() > me.until) {
+      if (chance(0.5)) { p.toTop = true; me.mode = 'wall'; }
+      else { me.mode = 'fall'; me.vx = (p.side === 'L' ? 1 : -1) * rand(80, 160); me.vy = 150; me.plan = null; if (chance(0.3)) sayLive('drop', {}, { timeout: 5000 }); }
+    }
+  } else if (me.mode === 'hang') {
+    me.y = hangY();
+    if (now() > me.until) {
+      if (!p.shimmied || chance(0.35)) {
+        p.shimmied = true;
+        p.to = clamp(me.x + (p.side === 'L' ? 1 : -1) * rand(200, Math.max(260, W * 0.6)), size[0] * 0.3, W - size[0] * 0.3);
+        me.mode = 'shimmy';
+      } else { me.mode = 'fall'; me.vx = 0; me.vy = 0; me.plan = null; if (chance(0.35)) sayLive('drop', {}, { timeout: 5000 }); }
+    }
+  } else if (me.mode === 'shimmy') {
+    me.y = hangY();
+    const dx = p.to - me.x;
+    me.x += Math.sign(dx) * Math.min(Math.abs(dx), speed * 0.55 * dt);
+    if (Math.abs(dx) < 3) { me.mode = 'hang'; me.until = now() + rand(1500, 4000); }
+  }
 }
 
 // Reached the walk target: carry on with the plan, if there is one.
@@ -707,6 +771,11 @@ function arrive() {
     const v = winById(p.win), L = v && ledge(v);
     if (!v || !L) { me.mode = 'idle'; return; }
     jumpTo(v, clamp(p.land, L.a, L.b)); return;
+  }
+  if (p?.type === 'wall') {
+    me.plan = p; me.mode = 'wall'; alcom.setFacing(p.side === 'L' ? -1 : 1);
+    if (chance(0.35)) sayLive('wallClimb', {}, { timeout: 5000 });
+    return;
   }
   if (p?.type === 'jumpDown') {
     const v = winById(me.surface);
@@ -728,6 +797,8 @@ function frame(t) {
   const [w, h] = size;
   const speed = 70 * (w / 200);
 
+  if (['wall', 'cling', 'hang', 'shimmy'].includes(me.mode)) wallFrame(dt, speed);
+  if (me.mode === 'exercise' && now() > me.until) { me.mode = 'idle'; alcom.setFacing(0); me.until = now() + rand(3000, 6000); }
   switch (me.mode) {
     case 'walk': {
       const dx = me.target - me.x;
@@ -766,7 +837,7 @@ function frame(t) {
       const half = w * 0.35;
       if (me.x < half) { me.x = half; me.vx = -me.vx * 0.5; }
       if (me.x > W - half) { me.x = W - half; me.vx = -me.vx * 0.5; }
-      if (me.y > H - h * 0.9) { me.y = H - h * 0.9; me.vy = -Math.abs(me.vy) * 0.3; }
+      if (me.y > hangY()) { me.y = hangY(); me.vy = -Math.abs(me.vy) * 0.3; }
       // landing on a window top on the way down
       let landed = null;
       if (me.vy < 0) {
@@ -847,7 +918,7 @@ bridge.onCmd(async ({ type, payload }) => {
       if (!bubble.classList.contains('hidden') && bubble.querySelector('.btns').children.length) break;   // a nag is waiting
       if (me.mode === 'sleep') me.mode = baseMode();
       if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
-      if (!['climb', 'mantle', 'fall', 'held'].includes(me.mode)) { alcom.setFacing(0); oneShot('think', 2.5); }
+      if (!['fall', 'held', ...AIR].includes(me.mode)) { alcom.setFacing(0); oneShot('think', 2.5); }
       say(text, { expr: urgent ? 'breach' : 'focused', ms: clamp(4000 + text.length * 55, 6000, 16000) });
       break;
     }
@@ -881,7 +952,7 @@ bridge.onWorkArea(a => { W = a.width; H = a.ground ?? a.height; place(); });
   setInterval(checkNag, 30000);
   setInterval(refreshAbyssal, 3 * MIN);
   if (bridge.lineContext) { bridge.lineContext(context()); setInterval(() => bridge.lineContext(context()), MIN); }
-  window.__mate = { me, alcom, wins: () => wins, ledge, planWindowTrip, onWindows, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
+  window.__mate = { me, alcom, wins: () => wins, ledge, planWindowTrip, onWindows, planWallTrip, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
 })();
 
 // ---------- browser preview (no Electron) ----------
