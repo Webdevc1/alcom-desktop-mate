@@ -13,6 +13,8 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 |---|---|
 | Click him | He reacts. Poke him 5 times fast and he gets angry. |
 | Drag him | Pick him up. Let go mid-swing to throw him. He bounces and complains. |
+| Scroll over him | Spin him. Flick hard and he keeps spinning. Spin him too much and he gets dizzy. |
+| Shift + drag sideways | Spin him by hand, then let go to fling him into a spin. |
 | Double-click him | Chat panel opens. |
 | Right-click him / tray icon | Menu: dive, walking, size, voice, model, Abyssal save, settings, hide, quit. |
 | `Ctrl+Alt+C` | Talk to Alcom. |
