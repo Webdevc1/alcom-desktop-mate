@@ -53,6 +53,10 @@ export const LINES = {
   sitDown: ['I will rest here a moment.', 'A good ledge for watching you work.'],
   jumpDown: ['Down I go.', 'Mind the drop.'],
   spin: ['I am not a top.', 'Wheee. No. I mean: stop.'],
+  wallClimb: ['The edge of your world. Let us see what is up there.', 'Up the wall. Do not watch.'],
+  hang: ['I can see your whole desktop from here. It is a mess.', 'Hanging on. Like your deadlines.'],
+  drop: ['Letting go.', 'Below me, surface-dweller!'],
+  exercise: ['Push-ups. The deep does not respect weak arms.', 'One. Two. You should be doing these too.'],
   dizzy: ['The trench is... spinning. Why are there two of you?', 'Stop. I am going to be sick on your taskbar.'],
   noKey: 'I need a Claude API key to speak freely. Open the gear and give me one.',
 };

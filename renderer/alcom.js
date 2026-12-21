@@ -103,6 +103,8 @@ export class Alcom {
     return this.unitsToPx(Math.max(0, hips - (this.sitStyle === 'floor' ? 0.32 : 0.1))) * (this.sitAmt || 0);
   }
   get sitting() { return this.pose === 'sit' || this.pose === 'sleep'; }
+  // How high his hands reach with arms straight up, in pixels above his feet.
+  reachPx() { return this.unitsToPx(this.rig ? 2.28 : 2.3); }
 
   clearBody() {
     for (const c of [...this.turn.children]) this.turn.remove(c);
@@ -355,7 +357,7 @@ export class Alcom {
     this.sitAmt = (this.sitAmt || 0) + ((this.sitting ? 1 : 0) - (this.sitAmt || 0)) * Math.min(1, dt * 6);
 
     // facing (side-on to the wall while climbing)
-    const target = this.facing * (pose === 'climb' ? 1.45 : 1.15);
+    const target = this.facing * (pose === 'climb' || pose === 'cling' ? 1.45 : 1.15);
     this.faceAngle = (this.faceAngle || 0) + (target - (this.faceAngle || 0)) * Math.min(1, dt * 8);
     // spinning: momentum with friction, then he turns back to face you
     this.spin = this.spin || 0; this.spinVel = this.spinVel || 0;
@@ -383,6 +385,7 @@ export class Alcom {
     if (pose === 'hop') y = Math.max(0, Math.sin(pt * 9)) * 0.18 * Math.max(0, 1 - pt);
     if (pose === 'defeated' && !clip) rx = 0.15;
     if (pose === 'climb') y = Math.abs(Math.sin(t * 5)) * 0.03;
+    if (pose === 'hang' || pose === 'shimmy') rz = Math.sin(t * 1.8) * 0.05;
     m.position.y = y; m.rotation.z = rz; m.rotation.x = rx;
     m.scale.set(1 + (1 - sy) * 0.5, sy, 1 + (1 - sy) * 0.5);
     if (this.dizzyUntil > performance.now()) { m.rotation.z += Math.sin(t * 6) * 0.1; m.rotation.x += Math.sin(t * 4.3) * 0.05; }
@@ -395,7 +398,7 @@ export class Alcom {
 
   // Poses the clips don't have: sitting on an edge with legs dangling, and climbing a wall.
   poseBones(pose, t) {
-    if (pose !== 'climb' && (this.sitAmt || 0) < 0.02) return;   // also eases out of sitting
+    if (pose !== 'climb' && pose !== 'cling' && pose !== 'hang' && pose !== 'shimmy' && (this.sitAmt || 0) < 0.02) return;   // also eases out of sitting
     const A = this.rig.bind.all;
     this.motion.updateMatrixWorld(true);
     const q = this.rig.root.getWorldQuaternion(new THREE.Quaternion());
@@ -404,8 +407,17 @@ export class Alcom {
       const b = A[n], k = b && b.children.find(c => /^mixamorig/.test(c.name));
       if (b && k) aim(b, k, dir);
     };
-    if (pose === 'climb') {
-      const kL = (Math.sin(t * 5) + 1) / 2, kR = 1 - kL;          // left hand reaches while right pulls
+    if (pose === 'hang' || pose === 'shimmy') {
+      // hanging from the top edge of the screen by both hands; shimmying moves hand over hand
+      const m = pose === 'shimmy' ? Math.sin(t * 6) : 0, sway = Math.sin(t * 1.8);
+      point('LeftArm', d(0.12 + 0.12 * m, 1, 0.05)); point('LeftForeArm', d(0.04 + 0.1 * m, 1, 0.02));
+      point('RightArm', d(-0.12 + 0.12 * m, 1, 0.05)); point('RightForeArm', d(-0.04 + 0.1 * m, 1, 0.02));
+      point('LeftUpLeg', d(0.08, -1, 0.18 * sway)); point('LeftLeg', d(0.03, -1, 0.1 + 0.25 * Math.max(0, sway)));
+      point('RightUpLeg', d(-0.08, -1, -0.18 * sway)); point('RightLeg', d(-0.03, -1, 0.1 + 0.25 * Math.max(0, -sway)));
+      return;
+    }
+    if (pose === 'climb' || pose === 'cling') {
+      const kL = pose === 'cling' ? 0.75 : (Math.sin(t * 5) + 1) / 2, kR = 1 - kL;          // left hand reaches while right pulls
       const arm = (s, k) => d(s * (0.25 - 0.12 * k), 0.35 + 0.65 * k, 0.6 - 0.3 * k);
       point('LeftArm', arm(1, kL)); point('LeftForeArm', d(0.05, 0.55 + 0.45 * kL, 0.5 - 0.25 * kL));
       point('RightArm', arm(-1, kR)); point('RightForeArm', d(-0.05, 0.55 + 0.45 * kR, 0.5 - 0.25 * kR));
@@ -471,6 +483,8 @@ export class Alcom {
       case 'defeated': headX = 0.5; torsoX = 0.2; armLx = 0.15; armRx = 0.15; break;
       case 'sleep': headX = 0.35; headZ = 0.18; legL = -1.45; legR = -1.45; break;
       case 'sit': legL = -1.3 + Math.sin(t * 2.6) * 0.45; legR = -1.3 + Math.sin(t * 2.6 + Math.PI) * 0.45; armLz = 0.35; armRz = -0.35; break;
+      case 'hang': case 'shimmy': armLz = 3.0 + (pose === 'shimmy' ? Math.sin(t * 6) * 0.2 : 0); armRz = -3.0 + (pose === 'shimmy' ? Math.sin(t * 6) * 0.2 : 0); legL = Math.sin(t * 1.8) * 0.3; legR = -Math.sin(t * 1.8) * 0.3; break;
+      case 'cling': armLz = 2.5; armRz = -2.5; armLx = -0.4; armRx = -0.4; legL = -0.5; break;
       case 'climb': {
         const s = Math.sin(t * 5);
         armLz = 2.5 + s * 0.4; armRz = -2.5 + s * 0.4; armLx = -0.4; armRx = -0.4; legL = -0.9 * Math.max(0, -s); legR = -0.9 * Math.max(0, s); break;

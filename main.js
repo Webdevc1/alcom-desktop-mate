@@ -685,6 +685,10 @@ const EVENTS = {
   sitDown: 'You sit down on {where} and let your legs dangle.',
   jumpDown: 'You jump down from the top of the keeper\'s {app} window.',
   spin: 'The keeper is spinning you around and around with the mouse.',
+  wallClimb: 'You start climbing straight up the edge of the keeper\'s screen.',
+  hang: 'You are hanging by your hands from the very top edge of the keeper\'s screen, looking down at their desktop.',
+  drop: 'You let go and drop from high up on the keeper\'s screen.',
+  exercise: 'You drop down and do push-ups on the keeper\'s taskbar. Tell them they should be training too.',
   dizzy: 'The keeper just spun you around about {n} times in a few seconds. You are very dizzy and wobbling. React.',
 };
 const BANKED = ['poke', 'pokeAngry', 'pokeDiving', 'wake', 'pickedUp', 'dropped', 'thrown', 'chatOpen'];
