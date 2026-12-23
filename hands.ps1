@@ -194,8 +194,10 @@ while ($true) {
               'next' { Await ($m.s.TrySkipNextAsync()) ([bool]) }
               'previous' { Await ($m.s.TrySkipPreviousAsync()) ([bool]) }
               'stop' { Await ($m.s.TryStopAsync()) ([bool]) }
+              default { throw "unknown media action $($a.action)" }
             }
             $out.done = [bool]$ok
+            if (-not $ok) { $out.ok = $false; $out.error = "the player didn't accept $($a.action)" }
             $out.target = @{ app = $m.app; title = $m.title; artist = $m.artist; status = $m.status }
           }
         }
