@@ -15,8 +15,14 @@ function tidy(text) {
     .replace(/^(please |can you |could you |would you |will you |hey |yo |okay |ok |um |uh |gonna |go ahead and |i want you to |i need you to )+/g, '')
     .replace(/[,.!?]*( please| for me| now| real quick| quickly| okay| ok| thanks| thank you| man| bro| dude)+$/g, '').replace(/[.!?,]+$/g, '').trim();
 }
+// words whisper often writes instead of "pause" / "unpause"
+function fixHearing(t) {
+  return t.replace(/\b(un ?post|un ?pose|un ?paws|un ?pours|on pause|an pause|un pause|unpaws|unpost)\b/g, 'unpause')
+    .replace(/^(post|pose|paws|pours|pause's|paul's|pawn|porsche)\b/, 'pause')
+    .replace(/\b(post|pose|paws) (the |my )?(music|song|video|track|it|spotify|youtube)\b/g, 'pause $2$3').replace(/\s+/g, ' ');
+}
 function quick(text) {
-  const t = tidy(text);
+  const t = fixHearing(tidy(text));
   let m;
   if (/^(stop|stop talking|shut up|be quiet|quiet|never ?mind|cancel|forget it|nothing)$/.test(t)) return { stop: true };
   if (/^(what('s| is) the time|what time is it|time)( now)?$/.test(t)) return { tool: 'system_info', args: { what: 'time' } };
@@ -174,7 +180,15 @@ function createBrain(o) {
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
     args = args || {};
     o.log(`tool ${name} ${JSON.stringify(args).slice(0, 300)}`);
-    if (!hands.TOOLS.some(t => t.function.name === name)) return { ok: false, result: `there is no tool called ${name}` };
+    const tool = hands.TOOLS.find(t => t.function.name === name);
+    if (!tool) return { ok: false, result: `there is no tool called ${name}` };
+    for (const [k, spec] of Object.entries(tool.function.parameters.properties || {})) {
+      if (!spec.enum || args[k] === undefined || args[k] === '') continue;
+      let v = String(args[k]).toLowerCase().trim();
+      if (!spec.enum.includes(v)) v = fixHearing(v).replace(/^unpause$|^resume$|^continue$|^start$/, 'play').replace(/^pause.*/, 'pause').replace(/^skip$/, 'next').replace(/^back$|^prev$/, 'previous');
+      if (!spec.enum.includes(v)) return { ok: false, result: `"${args[k]}" is not a valid ${k} for ${name}; use one of: ${spec.enum.join(', ')}` };
+      args = { ...args, [k]: v };
+    }
     if (hands.needsConfirm(name, args)) {
       let resolved = {};
       if (name === 'window_control') {
@@ -186,6 +200,7 @@ function createBrain(o) {
       if (!yes) return { ok: false, declined: true, result: 'he said no, so it was NOT done' };
     }
     const r = await hands.exec(name, args, ctx());
+    r._args = args;
     o.log(`  -> ${r.ok ? 'ok' : 'failed'}: ${String(r.result).slice(0, 200)}`);
     return r;
   }
@@ -284,7 +299,7 @@ ${o.contextText()}`;
       if (results.every(({ res }) => res.declined)) return { text: 'Okay, I won\'t.', done };
       const needWords = results.some(({ c, res }) => !res.ok || NEEDS_WORDS.has(c.name) || (c.name === 'clipboard' && (c.args?.action !== 'write')) || (c.name === 'system_info' && !['time', 'date', 'battery'].includes(c.args?.what)));
       if (!needWords) {
-        const lines = results.map(({ c, res }) => cannedReply(c.name, c.args || {}, res)).filter(Boolean);
+        const lines = results.map(({ c, res }) => cannedReply(c.name, res._args || c.args || {}, res)).filter(Boolean);
         return { text: [...new Set(lines)].join(' ') || 'Done.', done };
       }
     }

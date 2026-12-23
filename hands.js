@@ -344,6 +344,7 @@ async function exec(name, args = {}, ctx = {}) {
       }
       case 'media_control': {
         const action = args.action === 'play_pause' ? 'toggle' : args.action || 'toggle';
+        if (!['play', 'pause', 'toggle', 'next', 'previous', 'stop', 'status'].includes(action)) return { ok: false, result: `unknown media action "${args.action}"` };
         // Windows media sessions know what's playing and can play or pause it exactly
         const r = await psCall('media', { action, target: String(args.app || '') }, 12000);
         if (r.ok) {
