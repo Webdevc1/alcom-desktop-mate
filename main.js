@@ -64,7 +64,8 @@ const DEFAULTS = {
   brain: 'ollama',          // ollama (free, on this PC) | claude (API key)
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: '',          // empty = first model Ollama has installed
-  listen: true,             // listen for "Alcom, ..." on the microphone (all on this PC)
+  listen: true,             // listen for "Jarvis, ..." on the microphone (all on this PC)
+  wakeWord: 'Jarvis',       // what you call him to give an order ("Alcom" works too)
   earModel: 'base.en',      // whisper model: base.en (fast) | small.en (more accurate, slower)
   earTest: false,           // show everything he hears (to check the mic)
   abyssalSave: null,        // JSON file with your quests
@@ -608,7 +609,7 @@ function buildMenu() {
   const setSize = size => { settings.size = size; saveSettings(); send('settings', publicSettings()); };
   return Menu.buildFromTemplate([
     { label: 'Talk to Alcom   (Ctrl+Alt+C)', click: showChat },
-    { label: 'Listen for "Alcom"' + (earState.state === 'setup' ? '  (getting ready…)' : earState.state === 'error' ? '  (not working)' : ''), type: 'checkbox', checked: !!settings.listen, click: m => toggleListen(m.checked) },
+    { label: `Listen for "${settings.wakeWord || 'Jarvis'}"` + (earState.state === 'setup' ? '  (getting ready…)' : earState.state === 'error' ? '  (not working)' : ''), type: 'checkbox', checked: !!settings.listen, click: m => toggleListen(m.checked) },
     { label: 'Listen now, no wake word   (Ctrl+Alt+Space)', enabled: earState.state === 'ready', click: listenNow },
     { label: 'Mic test: show what he hears', type: 'checkbox', checked: !!settings.earTest, click: m => { settings.earTest = m.checked; saveSettings(); jsend({ kind: 'test-mode', on: m.checked }); } },
     mateState.diving
@@ -660,7 +661,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['chatty', 'listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
+  const allowed = ['wakeWord', 'chatty', 'listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -915,7 +916,7 @@ ipcMain.on('listen-now', () => listenNow());
 ipcMain.handle('ear-state', () => earState);
 function listenNow() {
   if (earState.state === 'ready') brain.listenNow();
-  else if (!settings.listen) { showChat(); jsend({ kind: 'reply', text: 'My ears are off. Turn on "Listen for Alcom" in my tray menu.' }); }
+  else if (!settings.listen) { showChat(); jsend({ kind: 'reply', text: `My ears are off. Turn on "Listen for ${settings.wakeWord || 'Jarvis'}" in my tray menu.` }); }
   else jsend({ kind: 'reply', text: earState.message || 'My ears aren\'t ready yet.' });
 }
 

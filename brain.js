@@ -197,6 +197,7 @@ function createBrain(o) {
     return o.persona + `
 
 You are also his assistant, like Jarvis: you can actually control his Windows PC with the tools you have.
+- He calls you "${o.settings().wakeWord || 'Jarvis'}" or "Alcom" to give you orders; both names are you.
 - When he asks you to do something on the PC, call the right tool. Don't just say how to do it.
 - Only say you did something if the tool result says it worked. If a tool failed or he said no, say so plainly.
 - If he asks for something your tools can't do, use run_command with a PowerShell command, if that's safe and sensible.
@@ -345,12 +346,16 @@ ${o.contextText()}`;
     const secs = audio.length / 16000;
     // he was talking during this: his own voice may be in it, so look for "Alcom" anywhere
     const echo = Date.now() - echoAt < secs * 1000 + 600;
-    const findWake = t => (echo ? wakeAnywhere(t) : wake(t));
+    // the wake word (Jarvis by default); "Alcom" still works too
+    const main = String(s.wakeWord || 'jarvis').trim() || 'jarvis';
+    const names = [...new Set([main.toLowerCase(), 'alcom'])];
+    const Name = main[0].toUpperCase() + main.slice(1);
+    const findWake = t => (echo ? wakeAnywhere(t, names) : wake(t, names));
     try {
       if (pending) {
         const t = await ear.transcribe(audio, 'Yes. No. Do it. Cancel.');
         if (s.earTest) o.send({ kind: 'test', text: t });
-        const yn = yesNo(echo ? (wakeAnywhere(t) ?? t.replace(/^.*\?\s*/, '')) : t);
+        const yn = yesNo(echo ? (wakeAnywhere(t, names) ?? t.replace(/^.*\?\s*/, '')) : t);
         if (yn !== null) answer(pending.id, yn);
         return;
       }
@@ -360,10 +365,10 @@ ${o.contextText()}`;
       let text;
       if (!awake && !echo && secs > 4.5 && !s.earTest) {
         // he only answers to "Alcom ...", so check just the start of long sentences
-        const head = await ear.transcribe(audio.subarray(0, 16000 * 3), 'Hey Alcom.');
-        if (findWake(head) === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no "Alcom"; it started "${first(head)}")`); return; }
+        const head = await ear.transcribe(audio.subarray(0, 16000 * 3), `Hey ${Name}.`);
+        if (findWake(head) === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(head)}")`); return; }
       }
-      text = await ear.transcribe(audio, awake ? 'Alcom, open YouTube. Pause the music.' : 'Hey Alcom.');
+      text = await ear.transcribe(audio, awake ? `${Name}, open YouTube. Pause the music.` : `Hey ${Name}.`);
       if (s.earTest) o.send({ kind: 'test', text });
       if (!text) return;
       if (echo && isMyOwnVoice(text)) { o.log('ignored my own voice'); return; }
@@ -371,11 +376,11 @@ ${o.contextText()}`;
       if (awake) cmd = findWake(text) ?? text;
       else {
         cmd = findWake(text);
-        if (cmd === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no "Alcom"; it started "${first(text)}")`); return; }
+        if (cmd === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(text)}")`); return; }
       }
       o.send({ kind: 'stop' });          // you're talking to him: he shuts up and listens
-      o.log(`heard: "${cmd}"`);
-      if (cmd.replace(/[^a-z0-9]/gi, '').length < 2) { listenNow(); return; }     // just "Alcom": he's listening
+      if (cmd.replace(/[^a-z0-9]/gi, '').length >= 2) o.log(`heard: "${cmd}"`);
+      if (cmd.replace(/[^a-z0-9]/gi, '').length < 2) { o.log('heard his name: listening'); listenNow(); return; }     // just "Jarvis": he's listening
       awakeUntil = 0; o.send({ kind: 'listening', on: false });
       o.send({ kind: 'heard', text: cmd });
       const out = await command(cmd, 'voice');

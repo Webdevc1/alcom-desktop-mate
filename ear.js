@@ -238,32 +238,45 @@ function lev(a, b) {
     d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
-const SOUNDS_LIKE = new Set(['alcom', 'alcomb', 'alcome', 'alcoms', 'alcomm', 'alkom', 'alcon', 'alkon', 'alcam', 'alkam', 'alcum', 'alkum', 'alcohm', 'alcolm', 'elcom', 'alcorn',
-  'alcombe', 'allcom', 'olcom', 'malcolm', 'malcom', 'malcon', 'algum', 'algom', 'algam', 'alcome', 'alcorm', 'alecom', 'alkhum', 'allcome', 'alcalm', 'alcohn', 'falcom', 'falcon',
-  'alcome', 'alcoma', 'arcom', 'olcum', 'alkhom', 'oncom', 'album']);
+// How whisper tends to spell each wake word when it mishears it.
+const SOUNDS_LIKE = {
+  jarvis: new Set(['jarvis', 'jarvas', 'jarviss', 'jervis', 'javis', 'jarves', 'jarvus', 'jarvys', 'jarvi', 'jarvie', 'charvis', 'jarvice', 'travis', 'jarvish', 'jarwis', 'garvis', 'jarviz', 'jaavis', 'jarbis']),
+  alcom: new Set(['alcom', 'alcomb', 'alcome', 'alcoms', 'alcomm', 'alkom', 'alcon', 'alkon', 'alcam', 'alkam', 'alcum', 'alkum', 'alcohm', 'alcolm', 'elcom', 'alcorn',
+    'alcombe', 'allcom', 'olcom', 'malcolm', 'malcom', 'malcon', 'algum', 'algom', 'algam', 'alcorm', 'alecom', 'alkhum', 'allcome', 'alcalm', 'alcohn', 'alcoma', 'arcom', 'olcum', 'alkhom']),
+};
 const LEADS = new Set(['hey', 'hi', 'ok', 'okay', 'yo', 'oi', 'so', 'um', 'uh', 'hello']);
-// Returns the rest of the sentence after "Alcom", or null if he wasn't called.
-function wake(text, word = 'alcom') {
+const cleanWord = w => String(w || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function sounds(w, word) {
+  if (!w) return false;
+  if (w === word || SOUNDS_LIKE[word]?.has(w)) return true;
+  return w.length >= 4 && word.length >= 4 && lev(w, word) <= (word.length >= 6 ? 1 : 1);
+}
+// Returns the rest of the sentence after the wake word ("Jarvis, open YouTube" -> "open YouTube"),
+// or null if he wasn't called. names: the wake word, or a list of them.
+function wake(text, names = ['jarvis', 'alcom']) {
+  const list = (Array.isArray(names) ? names : [names]).map(cleanWord).filter(Boolean);
   const rawWords = String(text || '').replace(/-/g, ' ').split(/\s+/)
     .filter(t => /[a-z0-9]/i.test(t));
-  const words = rawWords.map(t => t.toLowerCase().replace(/[^a-z0-9']/g, ''));
+  const words = rawWords.map(t => t.toLowerCase().replace(/'s\b/g, '').replace(/[^a-z0-9]/g, ''));
   let i = 0;
   while (i < words.length && i < 2 && LEADS.has(words[i])) i++;
   for (let k = i; k < Math.min(words.length, i + 2); k++) {
-    const one = words[k].replace(/'s$/, ''), two = one + (words[k + 1] || '');
-    let used = 0;
-    if (one === word || SOUNDS_LIKE.has(one) || (one.length >= 4 && lev(one, word) <= 1)) used = 1;
-    else if (words[k + 1] && (two === word || SOUNDS_LIKE.has(two) || lev(two, word) <= 1) && one.length <= 4) used = 2;
-    if (used) return rawWords.slice(k + used).join(' ').replace(/^[\s,.!?;:-]+/, '').trim();
+    const one = words[k], two = one + (words[k + 1] || '');
+    for (const word of list) {
+      let used = 0;
+      if (sounds(one, word)) used = 1;
+      else if (words[k + 1] && one.length <= 4 && sounds(two, word)) used = 2;
+      if (used) return rawWords.slice(k + used).join(' ').replace(/^[\s,.!?;:-]+/, '').trim();
+    }
   }
   return null;
 }
 
-// Same, but "Alcom" can be anywhere (used when his own voice may come first).
-function wakeAnywhere(text, word = 'alcom') {
+// Same, but the wake word can be anywhere (used when his own voice may come first).
+function wakeAnywhere(text, names) {
   const words = String(text || '').replace(/-/g, ' ').split(/\s+/).filter(t => /[a-z0-9]/i.test(t));
   for (let i = 0; i < words.length; i++) {
-    const r = wake(words.slice(i).join(' '), word);
+    const r = wake(words.slice(i).join(' '), names);
     if (r !== null) return r;
   }
   return null;
