@@ -53,7 +53,8 @@ const DEFAULTS = {
   voiceSpeed: 1.0,
   liveLines: true,          // Alcom writes his own lines with Ollama
   watchActivity: true,      // read the active window's title to give advice
-  adviceMinutes: 8,
+  adviceMinutes: 20,
+  chatty: 'less',           // how much he talks on his own: normal | less | quiet (only when you talk to him)
   speakMusings: true,
   climbWindows: true,       // climb and sit on open windows (Windows only)
   nagMinutes: 90,           // nag if no dive started for this long
@@ -85,6 +86,8 @@ function loadSettings() {
   if (!settings.voiceV2) { settings.voice = true; settings.voiceV2 = true; saveSettings(); }
   // he talks like a normal guy now, so drop the echoing "abyss" voice once (it can be turned back on in the gear)
   if (!settings.normalGuy) { if (settings.voiceEffect === 'abyss') settings.voiceEffect = 'none'; settings.normalGuy = true; saveSettings(); }
+  // he talked too much: fewer tips by default (once)
+  if (!settings.talkLessV1) { if (!settings.adviceMinutes || settings.adviceMinutes < 20) settings.adviceMinutes = 20; settings.chatty = settings.chatty || 'less'; settings.talkLessV1 = true; saveSettings(); }
 }
 function saveSettings() { writeJSON(settingsFile(), settings); }
 function publicSettings() {
@@ -550,6 +553,7 @@ function onSwitch(prev, cur) {
 // Every minute: is there something worth saying?
 function adviceTick() {
   if (settings.watchActivity === false || !current || current.kind === 'away' || idleSec > 120) return;
+  if (settings.chatty === 'quiet' || Date.now() - lastJarvisAt < 10 * 60000) return;     // quiet, or you're busy giving him orders
   const now = Date.now(), here = mins(now - current.start), gap = (settings.adviceMinutes || 8) * 60000;
   if (current.kind === 'entertainment' && here >= 15 && now - lastNudge > 15 * 60000) {
     lastNudge = now; return giveAdvice(`They have been on ${current.label} for ${here} minutes.`);
@@ -612,6 +616,7 @@ function buildMenu() {
       : { label: `Start a ${settings.diveMinutes}-minute dive`, click: () => send('start-dive') },
     { type: 'separator' },
     { label: 'Walk around', type: 'checkbox', checked: settings.walking, click: m => { settings.walking = m.checked; saveSettings(); send('settings', publicSettings()); } },
+    { label: 'How much he talks on his own', submenu: [['normal', 'Normal'], ['less', 'Less'], ['quiet', 'Only when I talk to him']].map(([v, l]) => ({ label: l, type: 'radio', checked: (settings.chatty || 'less') === v, click: () => { settings.chatty = v; saveSettings(); send('settings', publicSettings()); } })) },
     { label: 'Speak lines out loud', type: 'checkbox', checked: settings.voice, click: m => { settings.voice = m.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Size', submenu: ['small', 'medium', 'large', 'huge'].map(s => ({ label: s[0].toUpperCase() + s.slice(1), type: 'radio', checked: settings.size === s, click: () => setSize(s) })) },
     { label: 'Watch what I do and give advice', type: 'checkbox', checked: settings.watchActivity !== false, click: m => { settings.watchActivity = m.checked; saveSettings(); send('settings', publicSettings()); if (m.checked) startWindowWatch(); else stopWindowWatch(); } },
@@ -655,7 +660,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
+  const allowed = ['chatty', 'listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -840,7 +845,8 @@ function jlog(msg) {
     jarvisLog.write(`[${new Date().toISOString()}] ${msg}\n`);
   } catch { }
 }
-const jsend = payload => send('jarvis', payload);
+let lastJarvisAt = 0;
+const jsend = payload => { if (['heard', 'listening', 'reply', 'confirm'].includes(payload.kind)) lastJarvisAt = Date.now(); send('jarvis', payload); };
 async function firstOllamaModel() {
   if (settings.ollamaModel) return settings.ollamaModel;
   const l = await ollamaModels();
