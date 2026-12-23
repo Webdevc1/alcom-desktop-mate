@@ -38,7 +38,9 @@ Say **"Alcom"** and then what you want, in one go ("Alcom, open YouTube") or wit
 | "open YouTube / GitHub / LeetCode / my website" | Opens the site |
 | "play lofi beats on YouTube", "search two sum on Google" | Searches |
 | "run stream setup" | Runs a Quick Launcher script |
-| "pause", "next song", "volume 30", "turn it down", "mute" | Media and volume |
+| "unpause the music", "pause Spotify", "next song", "what's playing" | Music and video anywhere, even a YouTube Music tab in the background |
+| "go to the YouTube Music tab" | Switches to a Chrome or Edge tab by name |
+| "volume 30", "turn it down", "mute" | Volume |
 | "brightness 60" | Screen brightness |
 | "switch to Discord", "minimize this", "show desktop", "close this window" | Windows |
 | "set a timer for 10 minutes", "remind me in 20 minutes to drink water" | Timers and reminders |
@@ -53,7 +55,7 @@ Say **"Alcom"** and then what you want, in one go ("Alcom, open YouTube") or wit
 
 **How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with "Alcom" (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
 
-Tray menu: **Listen for "Alcom"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
+Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying "Alcom" always cuts him off. **Listen for "Alcom"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
 
 Simple commands work without Ollama. Anything else uses your Ollama model (or Claude) with tools.
 

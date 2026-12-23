@@ -93,6 +93,41 @@ public static class AlcomHands {
 }
 "@
 
+# ---------- what's playing (Windows media sessions: Chrome, Spotify, ...) ----------
+$script:mediaOk = $false
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $script:asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $script:mediaOk = $true
+} catch { }
+function Await($op, [Type]$type) {
+  $t = $script:asTask.MakeGenericMethod($type).Invoke($null, @($op))
+  [void]$t.Wait(5000)
+  $t.Result
+}
+function MediaSessions {
+  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  $list = @()
+  foreach ($s in $mgr.GetSessions()) {
+    $p = $null
+    try { $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) } catch { }
+    $list += [pscustomobject]@{ s = $s; app = [string]$s.SourceAppUserModelId; title = [string]$p.Title; artist = [string]$p.Artist; status = [string]$s.GetPlaybackInfo().PlaybackStatus }
+  }
+  return ,$list
+}
+# the session he means: one matching the app/title he said, else the one playing, else the newest
+function PickSession($list, [string]$target) {
+  if ($target) {
+    $t = $target.ToLower()
+    $hit = $list | Where-Object { $_.app.ToLower().Contains($t) -or $_.title.ToLower().Contains($t) -or $_.artist.ToLower().Contains($t) -or ($t -match 'youtube' -and $_.app.ToLower().Contains('chrome')) } | Select-Object -First 1
+    if ($hit) { return $hit }
+  }
+  $playing = $list | Where-Object { $_.status -eq 'Playing' } | Select-Object -First 1
+  if ($playing) { return $playing }
+  return $list | Select-Object -First 1
+}
+
 function Reply($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 5)); [Console]::Out.Flush() }
 
 $keys = @{ play_pause = 0xB3; next = 0xB0; previous = 0xB1; stop = 0xB2; mute = 0xAD; vol_down = 0xAE; vol_up = 0xAF }
@@ -133,11 +168,37 @@ while ($true) {
         [System.Windows.Forms.SendKeys]::SendWait($t)
         if ($a.enter) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
       }
+      'keys' {
+        # raw SendKeys, e.g. ^+a (Ctrl+Shift+A); only ever built by Alcom's own code
+        if ($a.hwnd) { [void][AlcomHands]::Focus([IntPtr][long]$a.hwnd); Start-Sleep -Milliseconds 300 }
+        [System.Windows.Forms.SendKeys]::SendWait([string]$a.keys)
+      }
       'clipboard_get' { $out.text = [string](Get-Clipboard -Raw) }
       'clipboard_set' { Set-Clipboard -Value ([string]$a.text) }
       'brightness' {
         $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods
         Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte][Math]::Max(0, [Math]::Min(100, [int]$a.level)) } | Out-Null
+      }
+      'media' {
+        if (-not $script:mediaOk) { throw 'media sessions not available' }
+        $list = MediaSessions
+        $out.sessions = @($list | ForEach-Object { @{ app = $_.app; title = $_.title; artist = $_.artist; status = $_.status } })
+        if ($a.action -ne 'status') {
+          $m = PickSession $list ([string]$a.target)
+          if (-not $m) { $out.ok = $false; $out.error = 'nothing is playing or paused right now' }
+          else {
+            $ok = switch ($a.action) {
+              'play' { Await ($m.s.TryPlayAsync()) ([bool]) }
+              'pause' { Await ($m.s.TryPauseAsync()) ([bool]) }
+              'toggle' { Await ($m.s.TryTogglePlayPauseAsync()) ([bool]) }
+              'next' { Await ($m.s.TrySkipNextAsync()) ([bool]) }
+              'previous' { Await ($m.s.TrySkipPreviousAsync()) ([bool]) }
+              'stop' { Await ($m.s.TryStopAsync()) ([bool]) }
+            }
+            $out.done = [bool]$ok
+            $out.target = @{ app = $m.app; title = $m.title; artist = $m.artist; status = $m.status }
+          }
+        }
       }
       'sysinfo' {
         $b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1

@@ -22,7 +22,16 @@ function quick(text) {
   if (/^(what('s| is) the time|what time is it|time)( now)?$/.test(t)) return { tool: 'system_info', args: { what: 'time' } };
   if (/^(what('s| is) (the )?(date|day)( today)?|what day is it|today's date)$/.test(t)) return { tool: 'system_info', args: { what: 'date' } };
   if (/^(how much )?battery( left| level| status)?$|^how('s| is) (the |my )?battery/.test(t)) return { tool: 'system_info', args: { what: 'battery' } };
-  if (/^(pause|play|resume|unpause)( (the )?(music|song|video|track|it|this|that|spotify|youtube))?$/.test(t)) return { tool: 'media_control', args: { action: 'play_pause' } };
+  // music: "unpause", "go to the YouTube Music tab and play the music", "pause spotify"
+  const player = (t.match(/\b(youtube music|yt music|spotify|youtube|apple music|vlc)\b/) || [])[1]?.replace('yt music', 'youtube music') || '';
+  const musicy = /\b(music|song|songs|track|video|it|this|that|playback|playing|youtube music|yt music|spotify|youtube)\b/.test(t);
+  if (/^(unpause|resume|continue|play|start)( (the )?(music|song|video|track|it|this|that|spotify|youtube|youtube music|playing))?$/.test(t) || (/\b(unpause|resume|un-pause|continue playing|start playing|play (the |my )?(music|song)|turn (the )?music (back )?on)\b/.test(t) && musicy))
+    return { tool: 'media_control', args: { action: 'play', app: player } };
+  if (/^(pause|stop)( (the )?(music|song|video|track|it|this|that|spotify|youtube|youtube music|playing))?$/.test(t) || (/\b(pause|stop the music|stop playing|turn (the )?music off)\b/.test(t) && musicy))
+    return { tool: 'media_control', args: { action: 'pause', app: player } };
+  if (/^what('s| is) (playing|this song|the song|on)( right now| now)?$|^what song is (this|playing)$/.test(t)) return { tool: 'media_control', args: { action: 'status' } };
+  let mt;
+  if ((mt = t.match(/^(?:go to|switch to|open|bring up) (?:the |my )?(.+?) tab(?: (?:in|on) (?:my |the )?(?:chrome|browser|edge))?$/))) return { tool: 'switch_browser_tab', args: { name: mt[1] } };
   if (/^(next|skip)( (the )?(song|track|video|one|this))?$|^skip (this|it)$|^play the next (song|one|track)$/.test(t)) return { tool: 'media_control', args: { action: 'next' } };
   if (/^(previous|last|go back)( (song|track|video|one))?$|^play the (previous|last) (song|one|track)$/.test(t)) return { tool: 'media_control', args: { action: 'previous' } };
   if ((m = t.match(/^(?:set |turn |put )?(?:the )?(?:volume|sound)(?: to| at)? (\d{1,3})(?: ?%| percent)?$/))) return { tool: 'set_volume', args: { action: 'set', level: +m[1] } };
@@ -61,7 +70,12 @@ function cannedReply(name, args, r) {
     case 'open_website': { let h = ''; try { h = new URL(r.result.replace(/^opened /, '')).hostname.replace(/^www\./, ''); } catch { } return h ? `Opening ${h}.` : 'On it.'; }
     case 'search_web': return args.where === 'youtube' ? `Here's YouTube for ${args.query}.` : `Searching for ${args.query}.`;
     case 'run_launcher_script': return `Running ${String(r.result).match(/"(.+?)"/)?.[1] || args.name}.`;
-    case 'media_control': return { play_pause: pickOne(['Done.', 'Got it.']), next: 'Skipped.', previous: 'Going back.', stop: 'Stopped.' }[args.action] || 'Done.';
+    case 'media_control': {
+      if (args.action === 'status') return r.say || null;
+      const what = r.what ? `, ${r.what}` : '';
+      return { play: `Playing${what}.`, pause: 'Paused.', play_pause: pickOne(['Done.', 'Got it.']), next: `Skipped${what ? ` to ${r.what}` : ''}.`.replace('Skipped to ,', 'Skipped to'), previous: 'Going back.', stop: 'Stopped.' }[args.action] || 'Done.';
+    }
+    case 'switch_browser_tab': return `Switched to ${args.name}.`;
     case 'set_volume': return args.action === 'mute' ? 'Muted.' : args.action === 'unmute' ? 'Sound\'s back.' : `Volume's at ${String(r.result).match(/\d+/)?.[0] || '?'}.`;
     case 'set_brightness': return `Brightness at ${Math.round(+args.level)}.`;
     case 'window_control': return { minimize: 'Minimized.', maximize: 'Maximized.', restore: 'There.', focus: 'Switched.', close: 'Closed it.', show_desktop: 'There\'s your desktop.', bring_back_all: 'Windows are back.' }[args.action] || 'Done.';
@@ -340,24 +354,27 @@ ${o.contextText()}`;
         if (yn !== null) answer(pending.id, yn);
         return;
       }
-      if (busy) return;
+      if (busy) { o.log('ignored a sentence: still busy with the last command'); return; }
       const awake = Date.now() < awakeUntil;
+      const first = t => String(t || '').split(/\s+/).slice(0, 2).join(' ');
       let text;
       if (!awake && !echo && secs > 4.5 && !s.earTest) {
         // he only answers to "Alcom ...", so check just the start of long sentences
         const head = await ear.transcribe(audio.subarray(0, 16000 * 3), 'Hey Alcom.');
-        if (findWake(head) === null) return;
+        if (findWake(head) === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no "Alcom"; it started "${first(head)}")`); return; }
       }
       text = await ear.transcribe(audio, awake ? 'Alcom, open YouTube. Pause the music.' : 'Hey Alcom.');
       if (s.earTest) o.send({ kind: 'test', text });
       if (!text) return;
-      if (echo && isMyOwnVoice(text)) return;
+      if (echo && isMyOwnVoice(text)) { o.log('ignored my own voice'); return; }
       let cmd;
       if (awake) cmd = findWake(text) ?? text;
       else {
         cmd = findWake(text);
-        if (cmd === null) return;
+        if (cmd === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no "Alcom"; it started "${first(text)}")`); return; }
       }
+      o.send({ kind: 'stop' });          // you're talking to him: he shuts up and listens
+      o.log(`heard: "${cmd}"`);
       if (cmd.replace(/[^a-z0-9]/gi, '').length < 2) { listenNow(); return; }     // just "Alcom": he's listening
       awakeUntil = 0; o.send({ kind: 'listening', on: false });
       o.send({ kind: 'heard', text: cmd });

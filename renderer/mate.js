@@ -109,6 +109,15 @@ async function liveLine(kind, vars = {}, { wait = true, fallback, timeout } = {}
   }
   return text || fallback || pick(LINES[kind] || LINES.poke, vars);
 }
+// Things he says on his own (not because you did something to him): rate-limited,
+// and off for 10 minutes after you've talked to him.
+let lastAmbient = 0, lastJarvisAt = 0;
+function canChatter() {
+  const mode = settings.chatty || 'less';
+  if (mode === 'quiet' || now() - lastJarvisAt < 10 * MIN || !bubble.classList.contains('hidden') || working) return false;
+  return now() - lastAmbient > (mode === 'normal' ? 1.5 : 6) * MIN;
+}
+function ambient(kind, vars, opts) { if (!canChatter()) return null; lastAmbient = now(); return sayLive(kind, vars, opts); }
 async function sayLive(kind, vars, opts = {}) {
   const text = await liveLine(kind, vars, { wait: opts.wait ?? true, fallback: opts.fallback, timeout: opts.timeout });
   if (!text) return null;
@@ -375,6 +384,7 @@ function onAbyssal(next) {
 // ---------- nags ----------
 async function checkNag() {
   if (diving() || me.mode === 'held' || !chat.classList.contains('hidden')) return;
+  if (settings.chatty === 'quiet' || now() - lastJarvisAt < 10 * MIN) return;
   const hour = new Date().getHours();
   const [from, to] = settings.activeHours || [9, 23];
   if (hour >= 0 && hour < 5 && state.lateNight !== today()) {
@@ -613,7 +623,7 @@ function onWindows(list) {
         me.x += dx; me.target += dx; me.y = topOf(v);
         if (Math.hypot(dx, dy) > 25 && now() - lastRideLine > 45000 && me.mode !== 'held') {
           lastRideLine = now(); oneShot('fall', 0.8); mood('surprised', 2);
-          sayLive('ride', { app: v.app }, { expr: 'surprised', timeout: 5000 });
+          ambient('ride', { app: v.app }, { expr: 'surprised', timeout: 5000 });
         }
       }
     }
@@ -624,7 +634,7 @@ function onWindows(list) {
 }
 function fallOff(event, v) {
   me.surface = null; me.plan = null; me.mode = 'fall'; me.vx = rand(-60, 60); me.vy = 120;
-  if (event) { mood('surprised', 2); sayLive(event, { app: v?.app || 'window' }, { expr: 'surprised', timeout: 5000 }); }
+  if (event) { mood('surprised', 2); ambient(event, { app: v?.app || 'window' }, { expr: 'surprised', timeout: 5000 }); }
 }
 function chance(p) { return Math.random() < p; }
 
@@ -674,8 +684,11 @@ function decide() {
   if (me.mode !== 'idle' || t < me.until || !chat.classList.contains('hidden')) return;
   if (t - lastInteraction > 20 * MIN && !diving()) { me.mode = 'sleep'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; return; }
   if (t > nextMuseAt && bubble.classList.contains('hidden')) {
-    // an idle thought every few minutes, written fresh for this moment
-    nextMuseAt = t + rand(40000, 80000);   // was every 2-4 minutes
+    // an idle thought now and then: every 2-4 min (Normal), 10-18 min (Less), never (Only when I talk to him)
+    const mode = settings.chatty || 'less';
+    nextMuseAt = t + (mode === 'normal' ? rand(2, 4) : rand(10, 18)) * MIN;
+    if (!canChatter()) return;
+    lastAmbient = t;
     const muse = settings.liveLines !== false && bridge.muse ? bridge.muse(context()).catch(() => null) : Promise.resolve(null);
     muse.then(line => { if (bubble.classList.contains('hidden') && me.mode !== 'held' && chat.classList.contains('hidden')) say(line || pick(LINES.musing), { silent: settings.speakMusings === false }); });
   }
@@ -695,7 +708,7 @@ function decide() {
       me.target = end; me.mode = 'walk'; return;
     }
     if (roam && r < 0.4) { me.target = rand(L.a, L.b); me.mode = 'walk'; return; }
-    if (r < 0.75) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(12000, 35000); if (chance(0.25)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.75) { me.mode = 'sit'; alcom.sitStyle = me.surface ? 'edge' : 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(12000, 35000); if (chance(0.25)) ambient('sitDown', { where }, { timeout: 5000 }); return; }
   } else {
     // on the taskbar: climb something about a quarter of the time, otherwise mostly stay put and do things
     if (roam && r < 0.26) {
@@ -707,10 +720,10 @@ function decide() {
       do { target = clamp(me.x + rand(-350, 350), w * 0.4, W - w * 0.4); } while (Math.abs(target - me.x) < 100 && ++n < 10);
       me.target = target; me.mode = 'walk'; return;
     }
-    if (r < 0.5) { me.mode = 'sit'; alcom.sitStyle = 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(8000, 20000); if (chance(0.2)) sayLive('sitDown', { where }, { timeout: 5000 }); return; }
+    if (r < 0.5) { me.mode = 'sit'; alcom.sitStyle = 'floor'; alcom.setFacing(chance(0.5) ? 0.45 : -0.45); me.until = t + rand(8000, 20000); if (chance(0.2)) ambient('sitDown', { where }, { timeout: 5000 }); return; }
     if (r < 0.62 && alcom.hasClip('pushups')) {
       me.mode = 'exercise'; alcom.setFacing(chance(0.5) ? 0.8 : -0.8); me.until = t + rand(4000, 7000);
-      if (chance(0.3)) sayLive('exercise', {}, { timeout: 5000 }); return;
+      if (chance(0.3)) ambient('exercise', {}, { timeout: 5000 }); return;
     }
     if (r < 0.75) {
       // look around: turn one way, then the other, then back
@@ -743,13 +756,13 @@ function wallFrame(dt, speed) {
     if (!p.toTop && me.y >= p.stopAt) { me.mode = 'cling'; me.until = now() + rand(2500, 5000); return; }
     if (me.y >= hangY()) {
       me.y = hangY(); me.mode = 'hang'; alcom.setFacing(0); me.until = now() + rand(1500, 3500);
-      if (chance(0.4)) sayLive('hang', {}, { timeout: 5000 });
+      if (chance(0.4)) ambient('hang', {}, { timeout: 5000 });
     }
   } else if (me.mode === 'cling') {
     me.x = wallX(p.side);
     if (now() > me.until) {
       if (chance(0.5)) { p.toTop = true; me.mode = 'wall'; }
-      else { me.mode = 'fall'; me.vx = (p.side === 'L' ? 1 : -1) * rand(80, 160); me.vy = 150; me.plan = null; if (chance(0.3)) sayLive('drop', {}, { timeout: 5000 }); }
+      else { me.mode = 'fall'; me.vx = (p.side === 'L' ? 1 : -1) * rand(80, 160); me.vy = 150; me.plan = null; if (chance(0.3)) ambient('drop', {}, { timeout: 5000 }); }
     }
   } else if (me.mode === 'hang') {
     me.y = hangY();
@@ -758,7 +771,7 @@ function wallFrame(dt, speed) {
         p.shimmied = true;
         p.to = clamp(me.x + (p.side === 'L' ? 1 : -1) * rand(200, Math.max(260, W * 0.6)), size[0] * 0.3, W - size[0] * 0.3);
         me.mode = 'shimmy';
-      } else { me.mode = 'fall'; me.vx = 0; me.vy = 0; me.plan = null; if (chance(0.35)) sayLive('drop', {}, { timeout: 5000 }); }
+      } else { me.mode = 'fall'; me.vx = 0; me.vy = 0; me.plan = null; if (chance(0.35)) ambient('drop', {}, { timeout: 5000 }); }
     }
   } else if (me.mode === 'shimmy') {
     me.y = hangY();
@@ -775,7 +788,7 @@ function arrive() {
   if (p?.type === 'climb') {
     const v = winById(p.win); if (!v) { me.mode = 'idle'; return; }
     me.plan = p; me.mode = 'climb'; alcom.setFacing(p.side === 'L' ? 1 : -1);
-    if (chance(0.35)) sayLive('climbStart', { app: v.app }, { timeout: 5000 });
+    if (chance(0.35)) ambient('climbStart', { app: v.app }, { timeout: 5000 });
     return;
   }
   if (p?.type === 'jump') {
@@ -785,13 +798,13 @@ function arrive() {
   }
   if (p?.type === 'wall') {
     me.plan = p; me.mode = 'wall'; alcom.setFacing(p.side === 'L' ? -1 : 1);
-    if (chance(0.35)) sayLive('wallClimb', {}, { timeout: 5000 });
+    if (chance(0.35)) ambient('wallClimb', {}, { timeout: 5000 });
     return;
   }
   if (p?.type === 'jumpDown') {
     const v = winById(me.surface);
     me.surface = null; me.mode = 'fall'; me.vx = p.dir * rand(120, 220); me.vy = 420; me.jumping = true;
-    if (v && chance(0.3)) sayLive('jumpDown', { app: v.app }, { timeout: 5000 });
+    if (v && chance(0.3)) ambient('jumpDown', { app: v.app }, { timeout: 5000 });
     return;
   }
   me.mode = 'idle'; alcom.setFacing(0); me.until = now() + rand(3000, 8000);
@@ -921,6 +934,7 @@ function earLight() {
   earEl.className = earStatus === 'off' ? 'hidden' : cls;
 }
 async function onJarvis(m) {
+  if (['heard', 'listening', 'reply', 'confirm', 'thinking'].includes(m.kind)) lastJarvisAt = now();
   switch (m.kind) {
     case 'ear': {
       earStatus = m.state;
@@ -1004,7 +1018,7 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'windows': onWindows(payload); break;
     case 'advice': {
       const { text, urgent } = payload || {};
-      if (!text) break;
+      if (!text || (settings.chatty === 'quiet' && !urgent)) break;
       if (!chat.classList.contains('hidden')) { addMsg('alcom', text); if (settings.voice) speak(text); break; }
       if (!bubble.classList.contains('hidden') && bubble.querySelector('.btns').children.length) break;   // a nag is waiting
       if (me.mode === 'sleep') me.mode = baseMode();

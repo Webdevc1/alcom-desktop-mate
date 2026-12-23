@@ -23,7 +23,8 @@ const TOOLS = [
   fn('open_website', 'Open a website in the browser. Takes a URL, a domain, or a well-known site name like youtube, github, gmail, leetcode, codeforces, chatgpt.', { site: str('URL, domain or site name') }, ['site']),
   fn('search_web', 'Search for something online and open the results.', { query: str('what to search for'), where: oneOf(['google', 'youtube', 'github', 'wikipedia', 'amazon', 'stackoverflow', 'reddit', 'maps'], 'where to search; google if not said') }, ['query']),
   fn('run_launcher_script', 'Run one of his Quick Launcher scripts (like "Stream setup" or "Coding setup"), which opens a set of apps.', { name: str('script name') }, ['name']),
-  fn('media_control', 'Control whatever music or video is playing.', { action: oneOf(['play_pause', 'next', 'previous', 'stop'], 'what to do') }, ['action']),
+  fn('media_control', 'Control music or video that is playing or paused anywhere (YouTube Music or YouTube in Chrome, Spotify, ...). Works even if that tab is in the background, so you do not need to switch tabs first. status tells what is playing.', { action: oneOf(['play', 'pause', 'play_pause', 'next', 'previous', 'stop', 'status'], 'play = resume/unpause, pause = pause'), app: str('optional: which player, e.g. "youtube music", "spotify"') }, ['action']),
+  fn('switch_browser_tab', 'Switch to an open tab in Chrome (or Edge) by its name, e.g. "YouTube Music", "LeetCode", "Gmail".', { name: str('part of the tab title') }, ['name']),
   fn('set_volume', 'Change the PC speaker volume.', { action: oneOf(['up', 'down', 'set', 'mute', 'unmute'], 'what to do'), level: num('0-100, only for set') }, ['action']),
   fn('set_brightness', 'Change the laptop screen brightness.', { level: num('0-100') }, ['level']),
   fn('window_control', 'Minimize, maximize, restore, focus (switch to) or close a window, or show the desktop. target is an app or window name, or "current" for the window he is using.', { action: oneOf(['minimize', 'maximize', 'restore', 'focus', 'close', 'show_desktop', 'bring_back_all'], 'what to do'), target: str('app or window name, or "current"') }, ['action']),
@@ -104,6 +105,7 @@ function mockPs(op, args) {
   if (op === 'volume_set' || op === 'volume_step') return { ok: true, level: op === 'volume_set' ? args.level : 40 + args.by };
   if (op === 'sysinfo') return { ok: true, battery: 76, charging: false, ramUsedPct: 71, ramTotalGB: 15.7, cpuPct: 18, diskFreeGB: 120.4, uptimeHours: 5.2 };
   if (op === 'clipboard_get') return { ok: true, text: 'hello from the clipboard' };
+  if (op === 'media') return { ok: true, sessions: [{ app: 'chrome.exe', title: 'Lofi Girl Radio', artist: 'Lofi Girl', status: 'Paused' }], target: args.action === 'status' ? undefined : { app: 'chrome.exe', title: 'Lofi Girl Radio', artist: 'Lofi Girl', status: 'Paused' } };
   return { ok: true };
 }
 
@@ -341,8 +343,39 @@ async function exec(name, args = {}, ctx = {}) {
         return { ok: true, result: `ran "${s.x.name}": ${results.join(', ')}` };
       }
       case 'media_control': {
-        const key = ({ play_pause: 'play_pause', next: 'next', previous: 'previous', stop: 'stop' })[args.action] || 'play_pause';
-        const r = await psCall('key', { key }); return { ok: r.ok, result: r.ok ? `pressed ${key}` : r.error };
+        const action = args.action === 'play_pause' ? 'toggle' : args.action || 'toggle';
+        // Windows media sessions know what's playing and can play or pause it exactly
+        const r = await psCall('media', { action, target: String(args.app || '') }, 12000);
+        if (r.ok) {
+          const t = r.target, what = t ? [t.title, t.artist].filter(Boolean).join(' by ') : '';
+          if (action === 'status') {
+            const list = (r.sessions || []).map(x => `${x.status}: ${[x.title, x.artist].filter(Boolean).join(' by ') || '(no title)'} in ${String(x.app).replace(/\.exe$/i, '')}`);
+            const s0 = (r.sessions || []).find(x => x.status === 'Playing') || (r.sessions || [])[0];
+            const app = s0 ? String(s0.app).replace(/\.exe$/i, '').replace(/^chrome$/i, 'Chrome').replace(/^msedge$/i, 'Edge').replace(/^.*spotify.*$/i, 'Spotify') : '';
+            const say = s0 ? `${s0.title ? `"${s0.title}"` : 'Something'}${s0.artist ? ` by ${s0.artist}` : ''} is ${String(s0.status).toLowerCase()} in ${app}.` : 'Nothing\'s playing right now.';
+            return { ok: true, result: list.length ? list.join('; ') : 'nothing is playing or paused', say };
+          }
+          return { ok: true, result: `${action}: ${what || 'done'}`, what };
+        }
+        if (/nothing is playing/.test(r.error || '')) return { ok: false, result: 'nothing is playing or paused right now' };
+        // older Windows: fall back to the media keys
+        const key = ({ play: 'play_pause', pause: 'play_pause', toggle: 'play_pause', next: 'next', previous: 'previous', stop: 'stop' })[action] || 'play_pause';
+        const k = await psCall('key', { key }); return { ok: k.ok, result: k.ok ? `pressed the ${key} key` : k.error };
+      }
+      case 'switch_browser_tab': {
+        const list = await windowsList();
+        const br = list.find(w => /^(chrome|msedge|brave)$/i.test(w.proc) && !w.min) || list.find(w => /^(chrome|msedge|brave)$/i.test(w.proc));
+        if (!br) return { ok: false, result: 'Chrome is not open' };
+        if (norm(br.title).includes(norm(args.name))) { await psCall('window', { hwnd: br.hwnd, action: 'focus' }); return { ok: true, result: `already on ${br.title}` }; }
+        // Chrome's tab search: Ctrl+Shift+A, type the name, Enter
+        const esc = String(args.name || '').replace(/([+^%~(){}\[\]])/g, '{$1}');
+        const r = await psCall('keys', { hwnd: br.hwnd, keys: '^+a' });
+        if (!r.ok) return { ok: false, result: r.error };
+        await new Promise(res => setTimeout(res, 500));
+        await psCall('keys', { keys: esc });
+        await new Promise(res => setTimeout(res, 400));
+        await psCall('keys', { keys: '{ENTER}' });
+        return { ok: true, result: `switched to the ${args.name} tab` };
       }
       case 'set_volume': {
         let r;

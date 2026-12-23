@@ -128,8 +128,10 @@ class Ear extends EventEmitter {
       this.server = p;
       let done = false;
       const finish = err => { if (done) return; done = true; clearInterval(poll); err ? reject(err) : resolve(); };
-      p.stdout.on('data', d => this.log('whisper: ' + String(d).trim().slice(0, 300)));
-      p.stderr.on('data', d => this.log('whisper: ' + String(d).trim().slice(0, 300)));
+      // whisper prints a lot for every sentence; only keep its start-up messages
+      const out = d => { if (!this.ready) this.log('whisper: ' + String(d).trim().slice(0, 300)); else if (/error|fail/i.test(String(d))) this.log('whisper: ' + String(d).trim().slice(0, 300)); };
+      p.stdout.on('data', out);
+      p.stderr.on('data', out);
       p.on('error', e => finish(e));
       p.on('exit', code => {
         this.log('whisper: exited ' + code); this.server = null; this.ready = false;
@@ -236,7 +238,9 @@ function lev(a, b) {
     d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
-const SOUNDS_LIKE = new Set(['alcom', 'alcomb', 'alcome', 'alcoms', 'alkom', 'alcon', 'alcam', 'alkam', 'alcum', 'alkum', 'alcohm', 'alcolm', 'elcom', 'alcorn', 'alcombe', 'allcom', 'alcam', 'olcom']);
+const SOUNDS_LIKE = new Set(['alcom', 'alcomb', 'alcome', 'alcoms', 'alcomm', 'alkom', 'alcon', 'alkon', 'alcam', 'alkam', 'alcum', 'alkum', 'alcohm', 'alcolm', 'elcom', 'alcorn',
+  'alcombe', 'allcom', 'olcom', 'malcolm', 'malcom', 'malcon', 'algum', 'algom', 'algam', 'alcome', 'alcorm', 'alecom', 'alkhum', 'allcome', 'alcalm', 'alcohn', 'falcom', 'falcon',
+  'alcome', 'alcoma', 'arcom', 'olcum', 'alkhom', 'oncom', 'album']);
 const LEADS = new Set(['hey', 'hi', 'ok', 'okay', 'yo', 'oi', 'so', 'um', 'uh', 'hello']);
 // Returns the rest of the sentence after "Alcom", or null if he wasn't called.
 function wake(text, word = 'alcom') {
