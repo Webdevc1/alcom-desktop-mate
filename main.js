@@ -64,8 +64,8 @@ const DEFAULTS = {
   brain: 'ollama',          // ollama (free, on this PC) | claude (API key)
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: '',          // empty = first model Ollama has installed
-  listen: true,             // listen for "Jarvis, ..." on the microphone (all on this PC)
-  wakeWord: 'Jarvis',       // what you call him to give an order ("Alcom" works too)
+  listen: true,             // listen for "Captain, ..." on the microphone (all on this PC)
+  wakeWord: 'Captain',       // what you call him to give an order ("Alcom" works too)
   earModel: 'base.en',      // whisper model: base.en (fast) | small.en (more accurate, slower)
   earTest: false,           // show everything he hears (to check the mic)
   abyssalSave: null,        // JSON file with your quests
@@ -87,6 +87,7 @@ function loadSettings() {
   if (!settings.voiceV2) { settings.voice = true; settings.voiceV2 = true; saveSettings(); }
   // he talks like a normal guy now, so drop the echoing "abyss" voice once (it can be turned back on in the gear)
   if (!settings.normalGuy) { if (settings.voiceEffect === 'abyss') settings.voiceEffect = 'none'; settings.normalGuy = true; saveSettings(); }
+  if (!settings.captainV1) { if (!settings.wakeWord || /^jarvis$/i.test(settings.wakeWord)) settings.wakeWord = 'Captain'; settings.captainV1 = true; saveSettings(); }
   // he talked too much: fewer tips by default (once)
   if (!settings.talkLessV1) { if (!settings.adviceMinutes || settings.adviceMinutes < 20) settings.adviceMinutes = 20; settings.chatty = settings.chatty || 'less'; settings.talkLessV1 = true; saveSettings(); }
 }
@@ -258,7 +259,7 @@ function pollAbyssal() {
 
 // ---------- Claude ----------
 // Who Alcom is. He looks like a deep-sea character, but he talks like a normal guy.
-const PERSONA = `You are Alcom, a little 3D guy who lives on Daksh's desktop. You look like a deep-sea character, but you talk like a normal, chill guy: a friend who also happens to run his computer for him, like a relaxed Jarvis.
+const PERSONA = `You are Alcom, a little 3D guy who lives on Daksh's desktop. You look like a deep-sea character, but you talk like a normal, chill guy: a friend who also happens to run his computer for him.
 About Daksh: a computer science student in India preparing for campus placements. He builds projects (ServeLLM, an LLM inference engine; RepoPilot; small systems projects), practises DSA, makes YouTube videos, and plays EVE Online, Monster Hunter Wilds and Battle Cats.
 How you talk: casual, relaxed, plain everyday English, a bit of humor, like texting a friend. Say things like "yeah", "alright", "dude", "nice". You are on his side and you keep him honest about his work, but you are never mean.
 Never talk in an old-fashioned, poetic, royal or "ancient" way. No "surface-dweller", no "warden", no "keeper", no "the deep remembers", no thee/thou. Don't bring up ocean lore unless he asks.`;
@@ -554,7 +555,7 @@ function onSwitch(prev, cur) {
 // Every minute: is there something worth saying?
 function adviceTick() {
   if (settings.watchActivity === false || !current || current.kind === 'away' || idleSec > 120) return;
-  if (settings.chatty === 'quiet' || Date.now() - lastJarvisAt < 10 * 60000) return;     // quiet, or you're busy giving him orders
+  if (settings.chatty === 'quiet' || Date.now() - lastOrderAt < 10 * 60000) return;     // quiet, or you're busy giving him orders
   const now = Date.now(), here = mins(now - current.start), gap = (settings.adviceMinutes || 8) * 60000;
   if (current.kind === 'entertainment' && here >= 15 && now - lastNudge > 15 * 60000) {
     lastNudge = now; return giveAdvice(`They have been on ${current.label} for ${here} minutes.`);
@@ -609,7 +610,7 @@ function buildMenu() {
   const setSize = size => { settings.size = size; saveSettings(); send('settings', publicSettings()); };
   return Menu.buildFromTemplate([
     { label: 'Talk to Alcom   (Ctrl+Alt+C)', click: showChat },
-    { label: `Listen for "${settings.wakeWord || 'Jarvis'}"` + (earState.state === 'setup' ? '  (getting ready…)' : earState.state === 'error' ? '  (not working)' : ''), type: 'checkbox', checked: !!settings.listen, click: m => toggleListen(m.checked) },
+    { label: `Listen for "${settings.wakeWord || 'Captain'}"` + (earState.state === 'setup' ? '  (getting ready…)' : earState.state === 'error' ? '  (not working)' : ''), type: 'checkbox', checked: !!settings.listen, click: m => toggleListen(m.checked) },
     { label: 'Listen now, no wake word   (Ctrl+Alt+Space)', enabled: earState.state === 'ready', click: listenNow },
     { label: 'Mic test: show what he hears', type: 'checkbox', checked: !!settings.earTest, click: m => { settings.earTest = m.checked; saveSettings(); jsend({ kind: 'test-mode', on: m.checked }); } },
     mateState.diving
@@ -838,16 +839,16 @@ ipcMain.handle('abyssal', () => readAbyssal());
 ipcMain.handle('choose-model', () => chooseModel());
 ipcMain.handle('choose-abyssal', () => chooseAbyssal());
 
-// ---------- Jarvis mode: he listens for "Alcom, ..." and does what you ask ----------
-let jarvisLog = null;
+// ---------- Voice commands: he listens for "Alcom, ..." and does what you ask ----------
+let cmdLog = null;
 function jlog(msg) {
   try {
-    if (!jarvisLog) { fs.mkdirSync(path.join(APP_DIR, 'logs'), { recursive: true }); jarvisLog = fs.createWriteStream(path.join(APP_DIR, 'logs', 'jarvis.log'), { flags: 'w' }); }
-    jarvisLog.write(`[${new Date().toISOString()}] ${msg}\n`);
+    if (!cmdLog) { fs.mkdirSync(path.join(APP_DIR, 'logs'), { recursive: true }); cmdLog = fs.createWriteStream(path.join(APP_DIR, 'logs', 'commands.log'), { flags: 'w' }); }
+    cmdLog.write(`[${new Date().toISOString()}] ${msg}\n`);
   } catch { }
 }
-let lastJarvisAt = 0;
-const jsend = payload => { if (['heard', 'listening', 'reply', 'confirm'].includes(payload.kind)) lastJarvisAt = Date.now(); send('jarvis', payload); };
+let lastOrderAt = 0;
+const jsend = payload => { if (['heard', 'listening', 'reply', 'confirm'].includes(payload.kind)) lastOrderAt = Date.now(); send('assistant', payload); };
 async function firstOllamaModel() {
   if (settings.ollamaModel) return settings.ollamaModel;
   const l = await ollamaModels();
@@ -916,7 +917,7 @@ ipcMain.on('listen-now', () => listenNow());
 ipcMain.handle('ear-state', () => earState);
 function listenNow() {
   if (earState.state === 'ready') brain.listenNow();
-  else if (!settings.listen) { showChat(); jsend({ kind: 'reply', text: `My ears are off. Turn on "Listen for ${settings.wakeWord || 'Jarvis'}" in my tray menu.` }); }
+  else if (!settings.listen) { showChat(); jsend({ kind: 'reply', text: `My ears are off. Turn on "Listen for ${settings.wakeWord || 'Captain'}" in my tray menu.` }); }
   else jsend({ kind: 'reply', text: earState.message || 'My ears aren\'t ready yet.' });
 }
 

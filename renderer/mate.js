@@ -111,10 +111,10 @@ async function liveLine(kind, vars = {}, { wait = true, fallback, timeout } = {}
 }
 // Things he says on his own (not because you did something to him): rate-limited,
 // and off for 10 minutes after you've talked to him.
-let lastAmbient = 0, lastJarvisAt = 0;
+let lastAmbient = 0, lastOrderAt = 0;
 function canChatter() {
   const mode = settings.chatty || 'less';
-  if (mode === 'quiet' || now() - lastJarvisAt < 10 * MIN || !bubble.classList.contains('hidden') || working) return false;
+  if (mode === 'quiet' || now() - lastOrderAt < 10 * MIN || !bubble.classList.contains('hidden') || working) return false;
   return now() - lastAmbient > (mode === 'normal' ? 1.5 : 6) * MIN;
 }
 function ambient(kind, vars, opts) { if (!canChatter()) return null; lastAmbient = now(); return sayLive(kind, vars, opts); }
@@ -384,7 +384,7 @@ function onAbyssal(next) {
 // ---------- nags ----------
 async function checkNag() {
   if (diving() || me.mode === 'held' || !chat.classList.contains('hidden')) return;
-  if (settings.chatty === 'quiet' || now() - lastJarvisAt < 10 * MIN) return;
+  if (settings.chatty === 'quiet' || now() - lastOrderAt < 10 * MIN) return;
   const hour = new Date().getHours();
   const [from, to] = settings.activeHours || [9, 23];
   if (hour >= 0 && hour < 5 && state.lateNight !== today()) {
@@ -522,7 +522,7 @@ function showSettings(on) {
     $('adviceMin').value = settings.adviceMinutes || 8;
     $('museOn').checked = settings.speakMusings !== false;
     $('listenOn').checked = !!settings.listen;
-    $('wakeInput').value = settings.wakeWord || 'Jarvis';
+    $('wakeInput').value = settings.wakeWord || 'Captain';
     $('earModel').value = settings.earModel || 'base.en';
     if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
     $('voiceSelect').value = settings.ttsVoice || 'bm_george';
@@ -549,7 +549,7 @@ $('saveSettings').onclick = async () => {
     adviceMinutes: clamp(+$('adviceMin').value || 8, 3, 60),
     speakMusings: $('museOn').checked,
     listen: $('listenOn').checked,
-    wakeWord: ($('wakeInput').value.trim().split(/\s+/)[0] || 'Jarvis').replace(/[^A-Za-z]/g, '') || 'Jarvis',
+    wakeWord: ($('wakeInput').value.trim().split(/\s+/)[0] || 'Captain').replace(/[^A-Za-z]/g, '') || 'Captain',
     earModel: $('earModel').value,
     ttsVoice: $('voiceSelect').value,
     voiceEffect: $('effectSelect').value,
@@ -928,23 +928,23 @@ function greet() {
   }, 400);
 }
 
-// ---------- Jarvis mode: "Jarvis, open YouTube" ----------
+// ---------- Voice commands: "Captain, open YouTube" ----------
 const ears = new Ears(bridge, () => !!(voice.speaking || voice.sources?.length));
-const wakeName = () => settings.wakeWord || 'Jarvis';
+const wakeName = () => settings.wakeWord || 'Captain';
 let earStatus = 'off', listening = false, hearing = false, working = false, testMode = false;
 function earLight() {
   const cls = earStatus === 'error' ? 'error' : earStatus === 'setup' ? 'setup' : working ? 'thinking' : listening ? 'listening' : hearing ? 'hearing' : '';
   earEl.className = earStatus === 'off' ? 'hidden' : cls;
 }
-async function onJarvis(m) {
-  if (['heard', 'listening', 'reply', 'confirm', 'thinking'].includes(m.kind)) lastJarvisAt = now();
+async function onAssistant(m) {
+  if (['heard', 'listening', 'reply', 'confirm', 'thinking'].includes(m.kind)) lastOrderAt = now();
   switch (m.kind) {
     case 'ear': {
       earStatus = m.state;
       if (m.state === 'ready') {
         const ok = await ears.start();
         if (!ok) { earStatus = 'error'; say(`I can't use the mic: ${ears.error}. Check Windows privacy settings for the microphone.`, { expr: 'sad' }); }
-        else if (state.earIntroDone !== 'jarvis') { state.earIntroDone = 'jarvis'; saveState(); setTimeout(() => say(`Ears on. Say "${wakeName()}" and then what you want, like "${wakeName()}, open YouTube."`, { expr: 'happy' }), 1500); }
+        else if (state.earIntroDone !== 'captain') { state.earIntroDone = 'captain'; saveState(); setTimeout(() => say(`Ears on. Say "${wakeName()}" and then what you want, like "${wakeName()}, open YouTube."`, { expr: 'happy' }), 1500); }
       } else if (m.state === 'off') ears.stop();
       else if (m.state === 'setup' && m.progress !== undefined && m.progress < 1 && !state.earDlNoted) { state.earDlNoted = true; saveState(); say('Give me a minute, I\'m downloading my ears. Only happens once.', { silent: true }); }
       else if (m.state === 'error' && m.message) console.warn(m.message);
@@ -1013,7 +1013,7 @@ async function onJarvis(m) {
 bridge.onCmd(async ({ type, payload }) => {
   switch (type) {
     case 'start-dive': startDive(payload?.minutes || undefined); break;
-    case 'jarvis': onJarvis(payload || {}); break;
+    case 'assistant': onAssistant(payload || {}); break;
     case 'stop-dive': quitDive(); break;
     case 'open-chat': openChat(); break;
     case 'open-settings': openChat(); showSettings(true); break;
@@ -1060,7 +1060,7 @@ bridge.onWorkArea(a => { W = a.width; H = a.ground ?? a.height; place(); });
   setInterval(checkNag, 30000);
   setInterval(refreshAbyssal, 3 * MIN);
   if (bridge.lineContext) { bridge.lineContext(context()); setInterval(() => bridge.lineContext(context()), MIN); }
-  if (bridge.earState) bridge.earState().then(st => onJarvis({ kind: 'ear', ...st }));
+  if (bridge.earState) bridge.earState().then(st => onAssistant({ kind: 'ear', ...st }));
   window.__mate = { me, alcom, wins: () => wins, ledge, planWindowTrip, onWindows, planWallTrip, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
 })();
 
