@@ -17,12 +17,28 @@ function tidy(text) {
 }
 // words whisper often writes instead of "pause" / "unpause"
 function fixHearing(t) {
-  return t.replace(/\b(un ?post|un ?pose|un ?paws|un ?pours|on pause|an pause|un pause|unpaws|unpost)\b/g, 'unpause')
+  return t.replace(/\b(un ?post|un ?pose|un ?paws|un ?pours|un ?pods|un ?pots|on (pause|pods|pots|paws|post|pose)|an (pause|pods|paws)|un pause|unpaws|unpost)\b/g, 'unpause')
     .replace(/^(post|pose|paws|pours|pause's|paul's|pawn|porsche)\b/, 'pause')
     .replace(/\b(post|pose|paws) (the |my )?(music|song|video|track|it|spotify|youtube)\b/g, 'pause $2$3').replace(/\s+/g, ' ');
 }
+// Near misses of "pause" / "unpause" right before a music word ("unpods the music", "pods it").
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+const NOT_PAUSE = new Set(['play', 'plays', 'put', 'pick', 'push', 'pull', 'pump', 'pipe', 'pin', 'please', 'paste', 'post it', 'print', 'press', 'pass']);
+function nearMiss(t) {
+  const w = t.split(' '), first = w[0] || '', next = w.slice(1).join(' ');
+  if (!/^(the |my )?(music|song|video|track|it|this|spotify|youtube( music)?)\b/.test(next) && w.length > 1) return t;
+  if (/^(un|on|an|in)p/.test(first) && first !== 'unpause' && lev(first, 'unpause') <= 3) return ['unpause', ...w.slice(1)].join(' ');
+  if (/^p/.test(first) && first !== 'pause' && !NOT_PAUSE.has(first) && /[sztd]$/.test(first) && lev(first, 'pause') <= 3) return ['pause', ...w.slice(1)].join(' ');
+  return t;
+}
 function quick(text) {
-  const t = fixHearing(tidy(text));
+  const t = nearMiss(fixHearing(tidy(text)));
   let m;
   if (/^(stop|stop talking|shut up|be quiet|quiet|never ?mind|cancel|forget it|nothing)$/.test(t)) return { stop: true };
   if (/^(what('s| is) the time|what time is it|time)( now)?$/.test(t)) return { tool: 'system_info', args: { what: 'time' } };
@@ -114,6 +130,12 @@ function looksLikeChat(text) {
   return /^(what|why|how|who|when|where|which|is|are|do|does|did|can you explain|explain|tell me|teach|help me understand|should|would|could|i think|i feel|i am|i'm|hey|hi|hello|yo|thanks|thank you|lol|haha|good|nice|cool|ok|okay)\b/.test(t) || t.split(' ').length > 25;
 }
 
+// What whisper should expect to hear: his name and the usual commands (a hint, not a filter).
+function commandPrompt(Name, awake) {
+  return `${awake ? '' : `Hey ${Name}. `}${Name}, pause the music. ${Name}, unpause the music. Resume. Next song. Previous song. Volume up. Volume down. Mute. ` +
+    `Open YouTube. Open Chrome. Open VS Code. Switch to Discord. Close this window. What time is it? Set a timer for ten minutes. Yes. No.`;
+}
+
 // ---------- yes / no ----------
 function yesNo(text) {
   const t = tidy(text).replace(/^alcom,? ?/, '');
@@ -164,11 +186,34 @@ function createBrain(o) {
   const ctx = () => ({ current: o.current(), timers: timerApi, dive: o.dive, notesFile: o.notesFile });
 
   // ---------- "you sure?" ----------
+  // ---------- turn the music down while he listens ----------
+  let duck = null;
+  async function duckOn() {
+    if (o.settings().duckMusic === false) return;
+    if (duck) { clearTimeout(duck.safety); duck.safety = setTimeout(duckOff, 30000); return; }
+    duck = { level: null, touched: false, safety: setTimeout(duckOff, 30000) };    // never leave it down for long
+    const r = await hands.volumeGet();
+    if (!duck) return;
+    if (!r.ok || r.muted || !(r.level > 8)) { clearTimeout(duck.safety); duck = null; return; }
+    duck.level = r.level;
+    await hands.volumeSet(Math.max(3, r.level * 0.25));
+    o.log(`turned the volume down from ${r.level}% while listening`);
+  }
+  async function duckOff() {
+    const d = duck; duck = null;
+    if (!d) return;
+    clearTimeout(d.safety);
+    if (d.level === null || d.touched) return;       // you changed the volume yourself: leave it
+    await hands.volumeSet(d.level);
+    o.log(`put the volume back to ${d.level}%`);
+  }
+
   function confirm(q, source) {
+    duckOn();
     return new Promise(resolve => {
       if (pending) { pending.resolve(false); }
       const id = Math.random().toString(36).slice(2);
-      const done = yes => { if (!pending || pending.id !== id) return; clearTimeout(pending.timer); pending = null; o.send({ kind: 'confirm-done', id, yes }); resolve(yes); };
+      const done = async yes => { if (!pending || pending.id !== id) return; clearTimeout(pending.timer); pending = null; o.send({ kind: 'confirm-done', id, yes }); await duckOff(); resolve(yes); };
       pending = { id, resolve: done, timer: setTimeout(() => { done(false); say('Okay, I\'ll leave it.'); }, CONFIRM_MS), source };
       o.send({ kind: 'confirm', id, ask: q.ask, detail: q.detail || '', source });
     });
@@ -199,6 +244,7 @@ function createBrain(o) {
       const yes = await confirm(hands.confirmText(name, args, resolved), source);
       if (!yes) return { ok: false, declined: true, result: 'he said no, so it was NOT done' };
     }
+    if (name === 'set_volume' && duck) duck.touched = true;
     const r = await hands.exec(name, args, ctx());
     r._args = args;
     o.log(`  -> ${r.ok ? 'ok' : 'failed'}: ${String(r.result).slice(0, 200)}`);
@@ -215,6 +261,7 @@ You are also his assistant: you can actually control his Windows PC with the too
 - He calls you "${o.settings().wakeWord || 'Captain'}" or "Alcom" to give you orders; both names are you.
 - When he asks you to do something on the PC, call the right tool. Don't just say how to do it.
 - Only say you did something if the tool result says it worked. If a tool failed or he said no, say so plainly.
+- His words come from speech recognition, which sometimes garbles them ("unpods", "post the music"). If the request is unclear or could mean opposite things, do NOT guess and do NOT call a tool: ask one short question, like "Pause or play?" or "Which app?".
 - If he asks for something your tools can't do, use run_command with a PowerShell command, if that's safe and sensible.
 - Risky things (run_command, shutting down, restarting, closing windows) make the app ask him "you sure?" first. Just call the tool.
 - Your reply is spoken out loud: 1-2 short, casual sentences. No lists, no markdown, no emojis, unless he asks for detail or code.
@@ -353,7 +400,8 @@ ${o.contextText()}`;
   function listenNow() {
     awakeUntil = Date.now() + AWAKE_MS;
     o.send({ kind: 'listening', on: true, until: awakeUntil });
-    setTimeout(() => { if (Date.now() >= awakeUntil) o.send({ kind: 'listening', on: false }); }, AWAKE_MS + 50);
+    duckOn();
+    setTimeout(() => { if (Date.now() >= awakeUntil) { o.send({ kind: 'listening', on: false }); if (!pending && !busy) duckOff(); } }, AWAKE_MS + 50);
   }
   async function onUtterance(audio) {
     if (!ear) return;
@@ -368,7 +416,7 @@ ${o.contextText()}`;
     const findWake = t => (echo ? wakeAnywhere(t, names) : wake(t, names));
     try {
       if (pending) {
-        const t = await ear.transcribe(audio, 'Yes. No. Do it. Cancel.');
+        const t = await ear.transcribe(audio, 'Yes. Yeah, do it. No. Nah, cancel.');
         if (s.earTest) o.send({ kind: 'test', text: t });
         const yn = yesNo(echo ? (wakeAnywhere(t, names) ?? t.replace(/^.*\?\s*/, '')) : t);
         if (yn !== null) answer(pending.id, yn);
@@ -383,7 +431,7 @@ ${o.contextText()}`;
         const head = await ear.transcribe(audio.subarray(0, 16000 * 3), `Hey ${Name}.`);
         if (findWake(head) === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(head)}")`); return; }
       }
-      text = await ear.transcribe(audio, awake ? `${Name}, open YouTube. Pause the music.` : `Hey ${Name}.`);
+      text = await ear.transcribe(audio, commandPrompt(Name, awake));
       if (s.earTest) o.send({ kind: 'test', text });
       if (!text) return;
       if (echo && isMyOwnVoice(text)) { o.log('ignored my own voice'); return; }
@@ -394,13 +442,18 @@ ${o.contextText()}`;
         if (cmd === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(text)}")`); return; }
       }
       o.send({ kind: 'stop' });          // you're talking to him: he shuts up and listens
+      await duckOff();                   // music back up before doing anything (so "volume up" starts from the real level)
       if (cmd.replace(/[^a-z0-9]/gi, '').length >= 2) o.log(`heard: "${cmd}"`);
       if (cmd.replace(/[^a-z0-9]/gi, '').length < 2) { o.log('heard his name: listening'); listenNow(); return; }     // just "Captain": he's listening
       awakeUntil = 0; o.send({ kind: 'listening', on: false });
       o.send({ kind: 'heard', text: cmd });
       const out = await command(cmd, 'voice');
       if (out.error) say(errorLine(out), { expr: 'sad' });
-      else if (out.text) say(out.text);
+      else if (out.text) {
+        say(out.text);
+        // he asked you something: keep listening for the answer, no "Captain" needed
+        if (/\?\s*$/.test(out.text) && !out.done?.length) setTimeout(listenNow, Math.min(6000, 900 + out.text.length * 55));
+      }
     } catch (e) { o.log('ear: ' + e.message); }
   }
 

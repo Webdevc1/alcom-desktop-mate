@@ -55,7 +55,7 @@ Say **"Captain"** and then what you want, in one go ("Captain, open YouTube") or
 
 **How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with his wake word (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
 
-Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying his wake word always cuts him off. **Listen for "Captain"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\commands.log`.
+Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying his wake word always cuts him off. **Listen for "Captain"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. He uses whisper's **small.en** model (490 MB, downloaded once); gear → **Ears** can switch to the faster but sloppier base.en. While he waits for your order or your "yes", he turns the music down to a quarter and puts it back after. What he does is logged in `logs\commands.log`.
 
 Simple commands work without Ollama. Anything else uses your Ollama model (or Claude) with tools.
 
