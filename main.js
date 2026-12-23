@@ -66,7 +66,7 @@ const DEFAULTS = {
   ollamaModel: '',          // empty = first model Ollama has installed
   listen: true,             // listen for "Captain, ..." on the microphone (all on this PC)
   wakeWord: 'Captain',       // what you call him to give an order ("Alcom" works too)
-  earModel: 'base.en',      // whisper model: base.en (fast) | small.en (more accurate, slower)
+  earModel: 'small.en',     // whisper model: small.en (accurate, default) | base.en (faster, mishears short words)
   earTest: false,           // show everything he hears (to check the mic)
   abyssalSave: null,        // JSON file with your quests
   apiKeyEnc: null,
@@ -87,6 +87,7 @@ function loadSettings() {
   if (!settings.voiceV2) { settings.voice = true; settings.voiceV2 = true; saveSettings(); }
   // he talks like a normal guy now, so drop the echoing "abyss" voice once (it can be turned back on in the gear)
   if (!settings.normalGuy) { if (settings.voiceEffect === 'abyss') settings.voiceEffect = 'none'; settings.normalGuy = true; saveSettings(); }
+  if (!settings.smallEarV1) { if (settings.earModel === 'base.en') settings.earModel = 'small.en'; settings.smallEarV1 = true; saveSettings(); }
   if (!settings.captainV1) { if (!settings.wakeWord || /^jarvis$/i.test(settings.wakeWord)) settings.wakeWord = 'Captain'; settings.captainV1 = true; saveSettings(); }
   // he talked too much: fewer tips by default (once)
   if (!settings.talkLessV1) { if (!settings.adviceMinutes || settings.adviceMinutes < 20) settings.adviceMinutes = 20; settings.chatty = settings.chatty || 'less'; settings.talkLessV1 = true; saveSettings(); }
@@ -663,7 +664,9 @@ ipcMain.handle('init', () => ({
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
   const allowed = ['wakeWord', 'chatty', 'listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
+  const oldEar = settings.earModel;
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
+  if (settings.earModel !== oldEar && ear) { ear.removeAllListeners(); ear.stop(); ear = null; setTimeout(startEar, 500); }     // new speech model: restart the ears
   saveSettings(); refreshTray();
   return publicSettings();
 });
@@ -876,7 +879,7 @@ let ear = null, earState = { state: 'off' };
 function setEarState(st) { earState = st; jsend({ kind: 'ear', ...st }); refreshTray(); }
 async function startEar() {
   if (!settings.listen || ear?.ready || ear?._setup) return;
-  ear = ear || new Ear({ log: jlog, model: settings.earModel, threads: Math.max(2, Math.min(6, require('os').cpus().length - 2)) });
+  ear = ear || new Ear({ log: jlog, model: settings.earModel, threads: Math.max(2, Math.min(8, Math.floor(require('os').cpus().length / 2))) });
   ear.removeAllListeners();
   ear.on('utterance', audio => brain.onUtterance(audio));
   ear.on('speech-start', () => jsend({ kind: 'hearing', on: true }));

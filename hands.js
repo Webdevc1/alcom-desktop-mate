@@ -470,6 +470,8 @@ async function exec(name, args = {}, ctx = {}) {
 const hands = {
   TOOLS, needsConfirm, confirmText, exec, findApp, findWindow, siteUrl, launcherScripts, startApps, score, norm, mockLog,
   log: () => { },
+  volumeGet: () => psCall('volume_get'),
+  volumeSet: level => psCall('volume_set', { level: Math.round(level) }),
   start(log) { hands.log = log || hands.log; psStart(hands.log); startApps().catch(() => { }); },
   stop() { if (ps) { try { ps.kill(); } catch { } ps = null; } },
 };
