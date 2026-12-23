@@ -1,6 +1,6 @@
 # Alcom desktop mate
 
-Alcom lives on your taskbar. He wanders, idles and complains, runs focus dives with you, and talks through Claude.
+Alcom lives on your taskbar. He hangs out, climbs your screen, runs focus sessions with you, and talks like a normal guy. Say **"Alcom, ..."** and he does it on your PC, like a chill Jarvis.
 
 ## Start him
 
@@ -27,6 +27,35 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 **Nags:** between 9:00 and 23:00, if you haven't started a dive in 90 minutes, he goes red and nags you, listing your open quests. You can start a dive or buy 20 minutes. After midnight he tells you to sleep, once.
 
 **Sleep:** leave him alone for 20 minutes and he dozes off. Poke him to wake him.
+
+## Jarvis mode: tell him what to do
+
+Say **"Alcom"** and then what you want, in one go ("Alcom, open YouTube") or with a pause ("Alcom." chime, "pause the music"). Or press **`Ctrl+Alt+Space`** and just say it. Typing it in the chat works the same way.
+
+| Say | He does |
+|---|---|
+| "open Chrome / VS Code / Spotify / Discord / OBS" | Opens any app in your Start menu |
+| "open YouTube / GitHub / LeetCode / my website" | Opens the site |
+| "play lofi beats on YouTube", "search two sum on Google" | Searches |
+| "run stream setup" | Runs a Quick Launcher script |
+| "pause", "next song", "volume 30", "turn it down", "mute" | Media and volume |
+| "brightness 60" | Screen brightness |
+| "switch to Discord", "minimize this", "show desktop", "close this window" | Windows |
+| "set a timer for 10 minutes", "remind me in 20 minutes to drink water" | Timers and reminders |
+| "type hello world", "what's on my clipboard" | Typing and clipboard |
+| "how's my battery", "how much RAM am I using" | System info |
+| "open downloads", "find my resume", "take a note: buy milk" | Files and notes (notes go to `Documents\Alcom notes.md`) |
+| "start a focus session for 30 minutes" | Starts a dive |
+| "lock the PC", "restart", "shut down", "cancel the shutdown" | Power |
+| anything else ("kill Chrome", "make a folder called test on my desktop") | He writes a PowerShell command for it |
+
+**"You sure?"** Anything risky makes him ask first, and nothing happens until you say "yes" (or click **Do it**): running a command (you see the exact command), closing a window, restart, shut down, sign out, sleep, and opening a file that runs a program. "No", "nah", silence or **Nah** cancels it.
+
+**How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with "Alcom" (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
+
+Tray menu: **Listen for "Alcom"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
+
+Simple commands work without Ollama. Anything else uses your Ollama model (or Claude) with tools.
 
 ## Talking to him
 
@@ -66,6 +95,13 @@ The Abyssal System now writes a small summary every time it saves (`abyssal-expo
 Open the game once each day so he sees that day's quests.
 
 ## Files
+
+- `ear.js`: the mic side in the main process (voice detector, whisper.cpp server, the "Alcom" check).
+- `brain.js`: Jarvis mode: quick commands, the language model with tools, "you sure?" and timers.
+- `hands.js` + `hands.ps1`: what he can do on Windows (apps, sites, media, volume, windows, typing, power, files, commands).
+- `renderer/ears.js`: mic capture in the page (16 kHz frames, the listening chime).
+- `models/ear/silero_vad_v5.onnx`: the voice detector, from Silero VAD (MIT license).
+
 
 - `main.js`: window, tray, hotkeys, settings, Claude calls
 - `renderer/alcom.js`: his 3D body, poses, expressions

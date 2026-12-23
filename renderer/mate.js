@@ -3,6 +3,7 @@
 import { Alcom } from './alcom.js';
 import { LINES, pick } from './lines.js';
 import { Voice } from './voice.js';
+import { Ears, chime } from './ears.js';
 
 const bridge = window.alcomBridge || devBridge();
 const $ = id => document.getElementById(id);
@@ -10,7 +11,7 @@ const SIZES = { small: [230, 300], medium: [320, 416], large: [420, 546], huge: 
 const GRAVITY = 2600;           // px/s²
 const MIN = 60000;
 
-const mateEl = $('mate'), canvas = $('alcom'), badge = $('badge'), bubble = $('bubble'), chat = $('chat');
+const mateEl = $('mate'), canvas = $('alcom'), badge = $('badge'), bubble = $('bubble'), chat = $('chat'), earEl = $('ear');
 const alcom = new Alcom(canvas);
 
 let W = innerWidth, H = innerHeight;
@@ -69,6 +70,7 @@ function place() {
   mateEl.style.transform = `translate(${left}px, ${top}px)`;
   const headTop = top + h - alcom.headPx();
   badge.style.top = (h - alcom.headPx() - 30) + 'px';
+  earEl.style.top = (h - alcom.headPx() - (diving() ? 52 : 18)) + 'px';
 
   if (!bubble.classList.contains('hidden')) {
     const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
@@ -115,18 +117,22 @@ async function sayLive(kind, vars, opts = {}) {
 }
 function speak(text, over = {}) {
   if (!bridge.tts) return;
+  bridge.spoke?.(text);
   voice.speak(text, { voice: over.voice || settings.ttsVoice || 'bm_george', effect: over.effect || settings.voiceEffect || 'abyss', speed: settings.voiceSpeed || 1 });
 }
 let bubbleTimer = 0, typeTimer = 0;
-function say(text, { ms, buttons, expr, holdMs, silent } = {}) {
+function say(text, { ms, buttons, expr, holdMs, silent, heard, detail } = {}) {
   clearTimeout(bubbleTimer); clearInterval(typeTimer);
   const t = bubble.querySelector('.text'), b = bubble.querySelector('.btns');
+  const hv = bubble.querySelector('.heard'), dv = bubble.querySelector('.detail');
+  hv.textContent = heard ? `“${heard}”` : ''; hv.classList.toggle('hidden', !heard);
+  dv.textContent = detail || ''; dv.classList.toggle('hidden', !detail);
   bubble.classList.toggle('breach', expr === 'breach' || expr === 'angry');
   t.textContent = ''; b.innerHTML = '';
   for (const btn of buttons || []) {
     const el = document.createElement('button');
     el.textContent = btn.label; if (btn.primary) el.className = 'primary';
-    el.onclick = () => { hideBubble(); btn.onClick(); };
+    el.onclick = () => { if (!btn.keep) hideBubble(); btn.onClick(); };
     b.appendChild(el);
   }
   bubble.classList.remove('hidden');
@@ -285,7 +291,7 @@ function finishDive() {
   oneShot('victory', 1.6); mood('happy', 4);
   const n = state.dives[d];
   sayLive('diveDone', { n }, { ms: 8000 });
-  bridge.notify('Dive complete', `Dive ${n} today. Alcom approves.`);
+  bridge.notify('Dive complete', `That's ${n} today. Nice one.`);
   updateDiveUI();
 }
 function quitDive() {
@@ -343,7 +349,7 @@ function onAbyssal(next) {
     if (finished.length && !openQuests().length) {
       oneShot('victory', 1.6); mood('happy', 5);
       sayLive('allDone', {}, { ms: 9000 });
-      bridge.notify('All quests done', 'The seals hold tonight.');
+      bridge.notify('All quests done', 'Everything for today is done. Nice.');
     } else if (finished.length) {
       oneShot('hop', 0.9); mood('happy', 3);
       sayLive('questDone', { q: finished.map(q => q.title).join(', '), n: openQuests().length });
@@ -454,7 +460,7 @@ async function sendChat(text) {
   const dots = addMsg('alcom typing', '<span></span><span></span><span></span>', true);
   me.oneShot = 'think'; me.oneShotUntil = now() + 60000; alcom.setPose('think', true);
   const slow = setTimeout(() => { if (settings.brain !== 'claude') dots.insertAdjacentHTML('beforeend', '<div class="hint" style="margin:6px 0 0">Waking up the model. The first message takes a while.</div>'); log.scrollTop = log.scrollHeight; }, 6000);
-  const res = await bridge.ask(history, context());
+  const res = bridge.command ? await bridge.command(text) : await bridge.ask(history, context());
   clearTimeout(slow);
   dots.remove(); thinking = false; me.oneShot = null;
   if (res.error) {
@@ -464,7 +470,7 @@ async function sendChat(text) {
       : res.error === 'ollama-down' ? 'I can\'t reach Ollama. Is it installed and running? Look for the llama icon near the clock, or start Ollama from the Start menu.'
       : res.error === 'ollama-empty' ? 'Ollama is running but has no models yet. Open a terminal and run:  ollama pull llama3.1:8b'
       : res.error === 'ollama-model' ? `Ollama doesn't have "${res.model}". Run  ollama pull ${res.model}  or pick another model in the gear menu.`
-      : `The signal from the surface broke: ${res.message || res.error}`;
+      : res.text || `Something broke on my end: ${res.message || res.error}`;
     addMsg('sys', msg);
     if (['no-key', 'bad-key', 'ollama-model'].includes(res.error)) showSettings(true);
     mood('sad', 2);
@@ -472,6 +478,7 @@ async function sendChat(text) {
   }
   history.push({ role: 'assistant', content: res.text });
   if (history.length > 30) history = history.slice(-30);
+  if (!res.text) { history.pop(); return; }
   addMsg('alcom', res.text);
   mood('happy', 1.5);
   if (settings.voice) speak(res.text); else alcom.talk(Math.min(4000, res.text.length * 25));
@@ -490,7 +497,7 @@ $('questBtn').onclick = () => {
   if (!abyssal.quests) { addMsg('sys', `Couldn't read quests: ${abyssal.error || 'unknown format'}`); return; }
   const open = openQuests();
   addMsg('alcom', abyssal.quests.map(q => `${q.done ? '✓' : '·'} ${q.title}`).join('\n') +
-    (open.length ? `\n\n${open.length} still open. Get moving.` : '\n\nAll done. I am... impressed.'));
+    (open.length ? `\n\n${open.length} still open. Let\'s get on it.` : '\n\nAll done. Nice work, man.'));
 };
 
 function showSettings(on) {
@@ -504,6 +511,8 @@ function showSettings(on) {
     $('adviceOn').checked = settings.watchActivity !== false;
     $('adviceMin').value = settings.adviceMinutes || 8;
     $('museOn').checked = settings.speakMusings !== false;
+    $('listenOn').checked = !!settings.listen;
+    $('earModel').value = settings.earModel || 'base.en';
     if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
     $('voiceSelect').value = settings.ttsVoice || 'bm_george';
     $('effectSelect').value = settings.voiceEffect || 'abyss';
@@ -528,6 +537,8 @@ $('saveSettings').onclick = async () => {
     watchActivity: $('adviceOn').checked,
     adviceMinutes: clamp(+$('adviceMin').value || 8, 3, 60),
     speakMusings: $('museOn').checked,
+    listen: $('listenOn').checked,
+    earModel: $('earModel').value,
     ttsVoice: $('voiceSelect').value,
     voiceEffect: $('effectSelect').value,
     ollamaModel: $('ollamaModel').value || '',
@@ -559,7 +570,7 @@ async function loadOllamaModels() {
 $('brainSelect').onchange = showBrainBox;
 $('voiceTest').onclick = () => {
   $('voiceHint').textContent = 'Synthesizing… the very first line takes a few seconds.';
-  speak('I am Alcom, warden of the deep. You will hear me when you slack off.', { voice: $('voiceSelect').value, effect: $('effectSelect').value });
+  speak('Hey, it\'s Alcom. This is what I sound like. Pretty good, right?', { voice: $('voiceSelect').value, effect: $('effectSelect').value });
   setTimeout(() => { if (/Synthesizing/.test($('voiceHint').textContent)) $('voiceHint').textContent = 'Runs on this PC. Nothing is sent anywhere.'; }, 8000);
 };
 $('ollamaRefresh').onclick = loadOllamaModels;
@@ -902,10 +913,90 @@ function greet() {
   }, 400);
 }
 
+// ---------- Jarvis mode: "Alcom, open YouTube" ----------
+const ears = new Ears(bridge, () => !!(voice.speaking || voice.sources?.length));
+let earStatus = 'off', listening = false, hearing = false, working = false, testMode = false;
+function earLight() {
+  const cls = earStatus === 'error' ? 'error' : earStatus === 'setup' ? 'setup' : working ? 'thinking' : listening ? 'listening' : hearing ? 'hearing' : '';
+  earEl.className = earStatus === 'off' ? 'hidden' : cls;
+}
+async function onJarvis(m) {
+  switch (m.kind) {
+    case 'ear': {
+      earStatus = m.state;
+      if (m.state === 'ready') {
+        const ok = await ears.start();
+        if (!ok) { earStatus = 'error'; say(`I can't use the mic: ${ears.error}. Check Windows privacy settings for the microphone.`, { expr: 'sad' }); }
+        else if (!state.earIntroDone) { state.earIntroDone = true; saveState(); setTimeout(() => say('Ears on. Say "Alcom" and then what you want, like "Alcom, open YouTube."', { expr: 'happy' }), 1500); }
+      } else if (m.state === 'off') ears.stop();
+      else if (m.state === 'setup' && m.progress !== undefined && m.progress < 1 && !state.earDlNoted) { state.earDlNoted = true; saveState(); say('Give me a minute, I\'m downloading my ears. Only happens once.', { silent: true }); }
+      else if (m.state === 'error' && m.message) console.warn(m.message);
+      if ($('earHint') && m.state === 'setup') $('earHint').textContent = `${m.message}${m.progress !== undefined && m.progress < 1 ? ` ${Math.round(m.progress * 100)}%` : ''}`;
+      if ($('earHint') && m.state === 'error') $('earHint').textContent = m.message;
+      if ($('earHint') && m.state === 'ready') $('earHint').textContent = 'Ears are on. Say "Alcom", then what you want. Or press Ctrl+Alt+Space and just say it. Nothing is recorded.';
+      break;
+    }
+    case 'listening':
+      listening = m.on;
+      if (m.on) {
+        chime(true); ears.quietUntil = now() + 450;
+        lastInteraction = now();
+        if (me.mode === 'sleep') me.mode = baseMode();
+        if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
+        if (!AIR.includes(me.mode) && !['fall', 'held'].includes(me.mode)) alcom.setFacing(0);
+        if (chat.classList.contains('hidden')) say('Yeah?', { silent: true, ms: 8000 });
+      }
+      break;
+    case 'hearing': hearing = m.on; break;
+    case 'heard':
+      lastInteraction = now();
+      if (!chat.classList.contains('hidden')) addMsg('you', m.text);
+      else say('…', { heard: m.text, silent: true, ms: 20000 });
+      break;
+    case 'thinking':
+      working = m.on;
+      if (m.on && m.source === 'voice' && !['fall', 'held', ...AIR].includes(me.mode)) { me.oneShot = 'think'; me.oneShotUntil = now() + 20000; alcom.setPose('think', true); }
+      if (!m.on && me.oneShot === 'think' && !thinking) me.oneShot = null;
+      break;
+    case 'reply':
+      if (!m.text) break;
+      if (m.chime) chime(true);
+      if (!chat.classList.contains('hidden')) { addMsg('alcom', m.text); if (settings.voice) speak(m.text); }
+      else say(m.text, { expr: m.expr || 'happy' });
+      break;
+    case 'confirm': {
+      const yes = () => bridge.confirmAnswer(m.id, true), no = () => bridge.confirmAnswer(m.id, false);
+      if (!chat.classList.contains('hidden')) {
+        const el = addMsg('alcom', m.ask);
+        el.dataset.confirm = m.id;
+        if (m.detail) { const d = document.createElement('div'); d.className = 'detail'; d.textContent = m.detail; el.appendChild(d); }
+        const b = document.createElement('div'); b.className = 'btns';
+        for (const [label, f, primary] of [['Do it', yes, true], ['Nah', no, false]]) { const x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (primary) x.className = 'primary'; x.onclick = () => { b.remove(); f(); }; b.appendChild(x); }
+        el.appendChild(b); log.scrollTop = log.scrollHeight;
+        if (settings.voice) speak(m.ask);
+      } else {
+        say(m.ask, { expr: 'focused', detail: m.detail, holdMs: 26000, buttons: [{ label: 'Do it', primary: true, onClick: yes }, { label: 'Nah', onClick: no }] });
+      }
+      break;
+    }
+    case 'confirm-done': {
+      const el = log.querySelector(`[data-confirm="${m.id}"] .btns`); if (el) el.remove();
+      if (bubble.querySelector('.btns').children.length) hideBubble();
+      if (!m.yes) mood('sad', 1.5);
+      break;
+    }
+    case 'stop': voice.stop(); hideBubble(); break;
+    case 'test': if (testMode || settings.earTest) say(m.text ? `I heard: ${m.text}` : 'I heard something, but no words.', { silent: true, ms: 6000 }); break;
+    case 'test-mode': testMode = m.on; settings.earTest = m.on; if (m.on) say('Mic test on. Say anything and I\'ll show what I heard.', { silent: true }); break;
+  }
+  earLight();
+}
+
 // ---------- commands from the tray ----------
 bridge.onCmd(async ({ type, payload }) => {
   switch (type) {
-    case 'start-dive': startDive(); break;
+    case 'start-dive': startDive(payload?.minutes || undefined); break;
+    case 'jarvis': onJarvis(payload || {}); break;
     case 'stop-dive': quitDive(); break;
     case 'open-chat': openChat(); break;
     case 'open-settings': openChat(); showSettings(true); break;
@@ -923,12 +1014,12 @@ bridge.onCmd(async ({ type, payload }) => {
       break;
     }
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;
-    case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old shell.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. It fits.` : 'There. That is more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
+    case 'reload-model': modelInfo = payload; await alcom.load(payload); say(!payload ? 'Back to my old look.' : /warden_/i.test(payload.name) ? `New armor: ${payload.name.replace(/ \(.*\)$/, '')}. Looks good, right?` : 'There we go. That\'s more like me.', { expr: 'happy' }); if (!$('settingsView').classList.contains('hidden')) showSettings(true); break;
     case 'abyssal': onAbyssal(payload); break;
     case 'tts-progress': {
       const pct = Math.round(payload * 100);
       $('voiceHint').textContent = pct < 100 ? `Downloading his voice, ${pct}% (once, 90 MB)…` : 'Voice ready.';
-      if (pct < 100 && !state.voiceDlNoted) { state.voiceDlNoted = true; say('Give me a moment. I am fetching my voice from the deep.', { silent: true }); }
+      if (pct < 100 && !state.voiceDlNoted) { state.voiceDlNoted = true; say('Give me a sec, I\'m downloading my voice.', { silent: true }); }
       break;
     }
   }
@@ -952,6 +1043,7 @@ bridge.onWorkArea(a => { W = a.width; H = a.ground ?? a.height; place(); });
   setInterval(checkNag, 30000);
   setInterval(refreshAbyssal, 3 * MIN);
   if (bridge.lineContext) { bridge.lineContext(context()); setInterval(() => bridge.lineContext(context()), MIN); }
+  if (bridge.earState) bridge.earState().then(st => onJarvis({ kind: 'ear', ...st }));
   window.__mate = { me, alcom, wins: () => wins, ledge, planWindowTrip, onWindows, planWallTrip, say, startDive, quitDive, finishDive, openChat, closeChat, checkNag, state: () => state, setState: s => Object.assign(state, s), poke, showSettings };
 })();
 

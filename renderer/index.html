@@ -15,17 +15,20 @@
 <body>
   <div id="mate">
     <div id="badge" class="ui hidden" title="Dive in progress — click to talk"></div>
+    <div id="ear" class="hidden" title="Say &quot;Alcom&quot; and then what you want"></div>
     <canvas id="alcom"></canvas>
   </div>
 
   <div id="bubble" class="ui hidden">
+    <div class="heard hidden"></div>
     <div class="text"></div>
+    <div class="detail hidden"></div>
     <div class="btns"></div>
   </div>
 
   <section id="chat" class="ui hidden" aria-label="Talk to Alcom">
     <header>
-      <div class="title"><b>ALCOM</b><span>warden of the deep</span></div>
+      <div class="title"><b>ALCOM</b><span>your desktop buddy</span></div>
       <div id="questInfo" class="questinfo"></div>
       <button id="gear" class="icon" title="Settings" aria-label="Settings">
         <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M19.4 13a7.7 7.7 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.7 7.7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.3 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
@@ -74,6 +77,15 @@
       </div>
       <div class="row btnrow"><button id="voiceTest" type="button">Hear him</button></div>
       <p class="hint" id="voiceHint">Runs on this PC. Nothing is sent anywhere.</p>
+      <h3>Ears</h3>
+      <label class="check"><input type="checkbox" id="listenOn"> Listen for "Alcom" on the mic</label>
+      <label>Speech model
+        <select id="earModel">
+          <option value="base.en">Fast (150 MB download)</option>
+          <option value="small.en">More accurate, slower (490 MB download)</option>
+        </select>
+      </label>
+      <p class="hint" id="earHint">Say "Alcom", then what you want. Or press Ctrl+Alt+Space and just say it. Everything runs on this PC; nothing is recorded.</p>
       <h3>Advice</h3>
       <label class="check"><input type="checkbox" id="adviceOn"> Watch what I'm doing and give advice</label>
       <div class="row"><label>Advice about every (min)<input id="adviceMin" type="number" min="3" max="60" step="1"></label></div>
