@@ -10,6 +10,9 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
+const { Ear } = require('./ear.js');
+const { createBrain, errorLine } = require('./brain.js');
+const hands = require('./hands.js');
 
 const APP_DIR = __dirname;
 const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
@@ -32,6 +35,7 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 
 let win = null;
 let tray = null;
+let lastExternal = null;
 let mateState = { diving: false, walking: true, visible: true };
 
 // ---------- settings ----------
@@ -59,6 +63,9 @@ const DEFAULTS = {
   brain: 'ollama',          // ollama (free, on this PC) | claude (API key)
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: '',          // empty = first model Ollama has installed
+  listen: true,             // listen for "Alcom, ..." on the microphone (all on this PC)
+  earModel: 'base.en',      // whisper model: base.en (fast) | small.en (more accurate, slower)
+  earTest: false,           // show everything he hears (to check the mic)
   abyssalSave: null,        // JSON file with your quests
   apiKeyEnc: null,
   apiKeyPlain: null,        // only used if Windows encryption is unavailable
@@ -76,6 +83,8 @@ function loadSettings() {
   settings = { ...DEFAULTS, ...readJSON(settingsFile(), {}) };
   // the old robotic voice was off by default; the new one starts on
   if (!settings.voiceV2) { settings.voice = true; settings.voiceV2 = true; saveSettings(); }
+  // he talks like a normal guy now, so drop the echoing "abyss" voice once (it can be turned back on in the gear)
+  if (!settings.normalGuy) { if (settings.voiceEffect === 'abyss') settings.voiceEffect = 'none'; settings.normalGuy = true; saveSettings(); }
 }
 function saveSettings() { writeJSON(settingsFile(), settings); }
 function publicSettings() {
@@ -244,12 +253,13 @@ function pollAbyssal() {
 }
 
 // ---------- Claude ----------
-const ALCOM_SYSTEM = `You are Alcom, an ancient deep-ocean warden who lives on your keeper's desktop as a small 3D figure.
-Lore: for eons you have guarded ancient sea creatures (Megalodon, marine reptiles, Livyatan the toothed whale) in the unexplored deep, keeping nature in balance. You came to the surface out of boredom.
-The person talking to you is your keeper: a computer science student in India preparing for campus placements, who builds projects (ServeLLM, RepoPilot, small systems projects), practises DSA, makes YouTube videos as you, and plays EVE Online, Monster Hunter Wilds and Battle Cats.
-Personality: dry, ancient, a little condescending ("surface-dweller"), but loyal and on their side. You hold them accountable and don't accept excuses, but you're never cruel about who they are.
-Style: you speak in a small speech panel, so keep replies short: 1-4 sentences unless they ask for detail or code. When they ask a technical question, answer it correctly and plainly first, then add personality.
-Never claim to have done things on their computer; you can only talk, and start or stop dives when they press the buttons.`;
+// Who Alcom is. He looks like a deep-sea character, but he talks like a normal guy.
+const PERSONA = `You are Alcom, a little 3D guy who lives on Daksh's desktop. You look like a deep-sea character, but you talk like a normal, chill guy: a friend who also happens to run his computer for him, like a relaxed Jarvis.
+About Daksh: a computer science student in India preparing for campus placements. He builds projects (ServeLLM, an LLM inference engine; RepoPilot; small systems projects), practises DSA, makes YouTube videos, and plays EVE Online, Monster Hunter Wilds and Battle Cats.
+How you talk: casual, relaxed, plain everyday English, a bit of humor, like texting a friend. Say things like "yeah", "alright", "dude", "nice". You are on his side and you keep him honest about his work, but you are never mean.
+Never talk in an old-fashioned, poetic, royal or "ancient" way. No "surface-dweller", no "warden", no "keeper", no "the deep remembers", no thee/thou. Don't bring up ocean lore unless he asks.`;
+const ALCOM_SYSTEM = PERSONA + `
+Style: your replies show in a small speech panel and are read out loud, so keep them short: 1-3 sentences unless he asks for detail or code. When he asks a technical question, answer it correctly and plainly first.`;
 
 // ---------- Ollama (free, runs on this PC's GPU) ----------
 async function ollamaModels() {
@@ -299,7 +309,7 @@ async function askOllama(messages, context) {
 
 // Small local models drift; remind them how to sound.
 const LOCAL_STYLE = `
-Keep every reply short and in Alcom's voice: dry, ancient, a little smug, but on their side. Do not use emojis. Do not describe your own actions in asterisks.`;
+Keep every reply short and casual, like a normal guy talking to a friend. Do not use emojis. Do not describe your own actions in asterisks.`;
 
 async function askClaude(messages, context) {
   const key = getKey();
@@ -407,7 +417,11 @@ function appName(title) {
 function onWindows(line) {
   let data; try { data = JSON.parse(line); } catch { return; }
   const list = Array.isArray(data) ? data : data.wins || [];
-  if (!Array.isArray(data)) trackActivity(data.fgTitle || '', +data.idle || 0);
+  if (!Array.isArray(data)) {
+    trackActivity(data.fgTitle || '', +data.idle || 0);
+    // the window you're actually using (not Alcom), for "close this" and typing
+    if (data.fg && data.fgTitle) lastExternal = { hwnd: String(data.fg), title: scrub(data.fgTitle) };
+  }
   if (!settings.climbWindows) return;
   const winsJson = JSON.stringify(list);
   if (winsJson === lastWinsJson) return;
@@ -474,7 +488,7 @@ function summary(windowMin = 45) {
 }
 function activityNote() {
   if (!current || settings.watchActivity === false) return '';
-  return `\n\nWhat the keeper is doing (from window titles only):\nRight now: ${current.label} (${current.kind}) for ${mins(Date.now() - current.start)} minutes.` +
+  return `\n\nWhat Daksh is doing (from window titles only):\nRight now: ${current.label} (${current.kind}) for ${mins(Date.now() - current.start)} minutes.` +
     `\nLast 45 minutes: ${summary(45) || 'nothing yet'}.`;
 }
 function minutesOfKind(kind, windowMin) {
@@ -484,12 +498,11 @@ function minutesOfKind(kind, windowMin) {
 }
 
 // ---------- advice ----------
-const ADVICE_STYLE = `You are Alcom, an ancient deep-ocean warden who lives as a small 3D figure on your keeper's desktop.
-Your keeper is a computer science student in India preparing for campus placements (DSA, projects like an LLM inference engine, core CS subjects), who also makes YouTube videos and plays games.
-You can see only the TITLES of their windows, not what is inside them.
-Say ONE piece of specific, practical, correct advice about what they are doing right now, in your voice: dry, ancient, a little smug, loyal.
-Be concrete: name the technique, data structure, shortcut, command, study method or next step. If they are on a coding problem, suggest an approach to try or a debugging step. If they are reading docs or a tutorial, suggest how to make it stick. If they are drifting on entertainment, steer them back to their quests. If they have been at one thing a long time, suggest a short break.
-You may add one short odd remark from the deep, but the advice must come first and must be real.
+const ADVICE_STYLE = PERSONA + `
+You can see only the TITLES of his windows, not what is inside them.
+Say ONE piece of specific, practical, correct advice about what he is doing right now, casually, like a friend looking over his shoulder.
+Be concrete: name the technique, data structure, shortcut, command, study method or next step. If he is on a coding problem, suggest an approach to try or a debugging step. If he is reading docs or a tutorial, suggest how to make it stick. If he is drifting on entertainment, nudge him back to his tasks. If he has been at one thing a long time, suggest a short break.
+You may add a short joke, but the advice must come first and must be real.
 At most 2 sentences and 45 words. No quotation marks, no emojis, no asterisks. Never read out names of people, email addresses or message contents. Do not invent details you cannot see; if unsure, keep the advice general but still useful.`;
 
 let lastAdvice = 0, lastNudge = 0;
@@ -591,6 +604,9 @@ function buildMenu() {
   const setSize = size => { settings.size = size; saveSettings(); send('settings', publicSettings()); };
   return Menu.buildFromTemplate([
     { label: 'Talk to Alcom   (Ctrl+Alt+C)', click: showChat },
+    { label: 'Listen for "Alcom"' + (earState.state === 'setup' ? '  (getting ready…)' : earState.state === 'error' ? '  (not working)' : ''), type: 'checkbox', checked: !!settings.listen, click: m => toggleListen(m.checked) },
+    { label: 'Listen now, no wake word   (Ctrl+Alt+Space)', enabled: earState.state === 'ready', click: listenNow },
+    { label: 'Mic test: show what he hears', type: 'checkbox', checked: !!settings.earTest, click: m => { settings.earTest = m.checked; saveSettings(); jsend({ kind: 'test-mode', on: m.checked }); } },
     mateState.diving
       ? { label: 'End dive early', click: () => send('stop-dive') }
       : { label: `Start a ${settings.diveMinutes}-minute dive`, click: () => send('start-dive') },
@@ -639,7 +655,7 @@ ipcMain.handle('init', () => ({
 }));
 ipcMain.handle('save-state', (_e, s) => { writeJSON(stateFile(), s); return true; });
 ipcMain.handle('save-settings', (_e, patch) => {
-  const allowed = ['size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
+  const allowed = ['listen', 'earModel', 'earTest', 'size', 'walking', 'voice', 'nagMinutes', 'activeHours', 'diveMinutes', 'claudeModel', 'brain', 'ollamaModel', 'ollamaUrl', 'ttsVoice', 'voiceEffect', 'voiceSpeed', 'liveLines', 'speakMusings', 'climbWindows', 'watchActivity', 'adviceMinutes'];
   for (const k of allowed) if (k in patch) settings[k] = patch[k];
   saveSettings(); refreshTray();
   return publicSettings();
@@ -656,60 +672,58 @@ ipcMain.on('line-context', (_e, ctx) => { lineContext = ctx; });
 // Reactions (pokes, drags) come from a small stock written ahead of time, so he answers
 // instantly. Everything that depends on the moment (nags, dives, quests) is written on the spot.
 const EVENTS = {
-  poke: 'The keeper just poked you with the mouse cursor.',
-  pokeAngry: 'The keeper has poked you five times in a row. You are losing patience. Threaten them (for example with the Judge) and tell them to go work.',
-  pokeDiving: 'The keeper poked you in the middle of their focus dive. Order them back to their work.',
-  wake: 'The keeper woke you from a nap by poking you. Deny that you were asleep.',
-  pickedUp: 'The keeper grabbed you with the mouse cursor and is dangling you in the air.',
-  dropped: 'The keeper dropped you back onto the taskbar.',
-  thrown: 'The keeper just threw you across the screen and you bounced off the edge. You are outraged.',
-  chatOpen: 'The keeper opened the chat panel to talk to you. Invite them to speak, briefly.',
-  musing: 'You are idly patrolling the taskbar. Say one passing thought about: {seed}.',
-  greet: 'You just appeared on the keeper\'s desktop. Greet them for this time of day ({tod}).',
-  diveStart: 'The keeper just started a {n}-minute focus dive. Send them down.',
-  diveHalf: 'The keeper is halfway through their focus dive. Keep them going.',
-  diveNear: 'Five minutes are left in the keeper\'s focus dive. Push them to finish strong.',
-  diveDone: 'The keeper just finished a full focus dive. It is dive number {n} today. Praise them, in your own grudging way.',
-  diveQuit: 'The keeper abandoned their focus dive early, after only {m} minutes. Scold them.',
-  nag: 'The keeper has not started a focus dive for {m} minutes. Their open quests: {q}. Push them hard to start a dive now.',
-  snooze: 'The keeper asked for 20 more minutes before diving. Grant it, coldly, and warn them.',
-  lateNight: 'It is past midnight and the keeper is still up. Tell them to sleep.',
-  questDone: 'The keeper just completed these quests: {q}. {n} quests remain today.',
-  allDone: 'The keeper finished every quest for today. The seals hold tonight.',
-  gameDive: 'The keeper started a dive in their Abyssal System game ({job}). {left} left. Watch over it.',
-  gameSurfaced: 'The keeper surfaced from their Abyssal System dive. The Judge will review their proof.',
-  climbStart: 'You start climbing up the side of the keeper\'s {app} window.',
-  perch: 'You just climbed or jumped onto the top edge of the keeper\'s {app} window and look out over their desktop.',
-  floorGone: 'The {app} window you were standing on just vanished from under you (closed or minimized) and you fell. React.',
-  ride: 'The keeper is dragging the {app} window you are standing on around the screen, with you on top of it.',
+  poke: 'Daksh just poked you with the mouse cursor.',
+  pokeAngry: 'Daksh has poked you five times in a row. You are getting annoyed. Tell him to quit it and go do some work.',
+  pokeDiving: 'Daksh poked you in the middle of his focus session. Tell him to get back to work.',
+  wake: 'Daksh woke you up from a nap by poking you. Pretend you were not asleep.',
+  pickedUp: 'Daksh grabbed you with the mouse cursor and is dangling you in the air.',
+  dropped: 'Daksh dropped you back onto the taskbar.',
+  thrown: 'Daksh just threw you across the screen and you bounced off the edge. You are shocked.',
+  chatOpen: 'Daksh opened the chat panel to talk to you. Say hi and ask what is up, briefly.',
+  musing: 'You are chilling on the taskbar. Say one passing thought about: {seed}.',
+  greet: 'You just showed up on Daksh\'s desktop. Greet him for this time of day ({tod}).',
+  diveStart: 'Daksh just started a {n}-minute focus session (called a dive). Hype him up to get going.',
+  diveHalf: 'Daksh is halfway through his focus session. Keep him going.',
+  diveNear: 'Five minutes are left in Daksh\'s focus session. Push him to finish strong.',
+  diveDone: 'Daksh just finished a full focus session. It is number {n} today. Congratulate him.',
+  diveQuit: 'Daksh quit his focus session early, after only {m} minutes. Call him out, friendly but honest.',
+  nag: 'Daksh has not started a focus session for {m} minutes. His open tasks: {q}. Push him to start one now.',
+  snooze: 'Daksh asked for 20 more minutes before starting a focus session. Say okay, but that you are counting.',
+  lateNight: 'It is past midnight and Daksh is still up. Tell him to go to sleep.',
+  questDone: 'Daksh just finished these tasks: {q}. {n} tasks left today.',
+  allDone: 'Daksh finished every task for today. Celebrate a little.',
+  gameDive: 'Daksh started a focus session in his Abyssal System app ({job}). {left} left. Wish him luck.',
+  gameSurfaced: 'Daksh finished his session in the Abyssal System app. The Judge will check his proof.',
+  climbStart: 'You start climbing up the side of Daksh\'s {app} window.',
+  perch: 'You just climbed onto the top edge of Daksh\'s {app} window and look around his desktop.',
+  floorGone: 'The {app} window you were standing on just vanished under you (closed or minimized) and you fell. React.',
+  ride: 'Daksh is dragging the {app} window you are standing on around the screen, with you on top of it.',
   sitDown: 'You sit down on {where} and let your legs dangle.',
-  jumpDown: 'You jump down from the top of the keeper\'s {app} window.',
-  spin: 'The keeper is spinning you around and around with the mouse.',
-  wallClimb: 'You start climbing straight up the edge of the keeper\'s screen.',
-  hang: 'You are hanging by your hands from the very top edge of the keeper\'s screen, looking down at their desktop.',
-  drop: 'You let go and drop from high up on the keeper\'s screen.',
-  exercise: 'You drop down and do push-ups on the keeper\'s taskbar. Tell them they should be training too.',
-  dizzy: 'The keeper just spun you around about {n} times in a few seconds. You are very dizzy and wobbling. React.',
+  jumpDown: 'You jump down from the top of Daksh\'s {app} window.',
+  spin: 'Daksh is spinning you around and around with the mouse.',
+  wallClimb: 'You start climbing straight up the edge of Daksh\'s screen.',
+  hang: 'You are hanging by your hands from the top edge of Daksh\'s screen, looking down at his desktop.',
+  drop: 'You let go and drop from high up on Daksh\'s screen.',
+  exercise: 'You drop down and do push-ups on Daksh\'s taskbar. Tell him he should be working out too.',
+  dizzy: 'Daksh just spun you around about {n} times in a few seconds. You are super dizzy. React.',
 };
 const BANKED = ['poke', 'pokeAngry', 'pokeDiving', 'wake', 'pickedUp', 'dropped', 'thrown', 'chatOpen'];
-const MUSE_SEEDS = ['the Megalodon you guard', 'Livyatan, the toothed whale', 'the pressure of the trench', 'how bright the surface is',
-  'the keeper\'s placement preparation', 'their DSA practice', 'their projects', 'EVE Online', 'Monster Hunter Wilds', 'Battle Cats',
-  'the keeper\'s YouTube channel', 'ancient marine reptiles', 'their open quests', 'the time of day', 'hydration', 'bioluminescence',
-  'how long you have been alive', 'the taskbar as a seabed', 'the Judge', 'sleep and discipline'];
+const MUSE_SEEDS = ['his placement prep', 'his DSA practice', 'his projects', 'EVE Online', 'Monster Hunter Wilds', 'Battle Cats',
+  'his YouTube channel', 'his open tasks for today', 'the time of day', 'drinking water', 'snacks', 'music', 'sleep',
+  'being a tiny guy who lives on a taskbar', 'a random shower thought', 'a quick coding tip', 'Melvi the whale', 'taking a stretch break',
+  'something funny about computers', 'the weekend'];
 const bank = Object.fromEntries(BANKED.map(k => [k, []]));
 const recent = [];
 let lineContext = '';
 let ollamaDownUntil = 0;
 
-const LINE_STYLE = `You are Alcom, an ancient deep-ocean warden who lives as a small 3D figure on your keeper's desktop.
-You guard ancient sea creatures (Megalodon, marine reptiles, Livyatan) in the unexplored deep. You are dry, ancient, a little smug,
-and you call the keeper "surface-dweller" or "Warden" now and then, but you are loyal and on their side, and you hold them accountable.
-Write exactly ONE short line that Alcom says out loud right now: at most 22 words. Plain spoken English.
-No quotation marks, no emojis, no asterisks or stage directions, no hashtags, no names other than those given.
+const LINE_STYLE = PERSONA + `
+Write exactly ONE short line that Alcom says out loud right now: at most 20 words. Casual spoken English. Never say your own name.
+No quotation marks, no emojis, no asterisks or stage directions, no hashtags, no names other than Daksh.
 Examples of his voice:
-Do not tap the glass. I have crushed submarines for less.
-Dive begins. Forty-five minutes. The surface does not exist until I say so.
-You surfaced early. The pressure was not even high yet.`;
+Dude, I felt that. What's up?
+Alright, forty-five minutes. Phone down, let's go.
+You bailed early? Come on, man, you had this.`;
 
 function fill(t, vars) { return t.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')); }
 
@@ -818,6 +832,87 @@ ipcMain.handle('abyssal', () => readAbyssal());
 ipcMain.handle('choose-model', () => chooseModel());
 ipcMain.handle('choose-abyssal', () => chooseAbyssal());
 
+// ---------- Jarvis mode: he listens for "Alcom, ..." and does what you ask ----------
+let jarvisLog = null;
+function jlog(msg) {
+  try {
+    if (!jarvisLog) { fs.mkdirSync(path.join(APP_DIR, 'logs'), { recursive: true }); jarvisLog = fs.createWriteStream(path.join(APP_DIR, 'logs', 'jarvis.log'), { flags: 'w' }); }
+    jarvisLog.write(`[${new Date().toISOString()}] ${msg}\n`);
+  } catch { }
+}
+const jsend = payload => send('jarvis', payload);
+async function firstOllamaModel() {
+  if (settings.ollamaModel) return settings.ollamaModel;
+  const l = await ollamaModels();
+  return l.ok && l.models.length ? l.models[0] : null;
+}
+const brain = createBrain({
+  settings: () => settings,
+  send: jsend,
+  log: jlog,
+  persona: PERSONA,
+  contextText: () => {
+    const d = new Date();
+    return `Local time: ${d.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.` +
+      (lastExternal ? `\nThe window he is using: ${lastExternal.title}` : '') + activityNote() + (lineContext ? `\n${lineContext}` : '');
+  },
+  current: () => lastExternal,
+  getKey,
+  ollamaModel: firstOllamaModel,
+  notesFile: path.join(app.getPath('documents'), 'Alcom notes.md'),
+  dive: (action, minutes) => send(action === 'start' ? 'start-dive' : 'stop-dive', { minutes }),
+  notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
+});
+
+let ear = null, earState = { state: 'off' };
+function setEarState(st) { earState = st; jsend({ kind: 'ear', ...st }); refreshTray(); }
+async function startEar() {
+  if (!settings.listen || ear?.ready || ear?._setup) return;
+  ear = ear || new Ear({ log: jlog, model: settings.earModel, threads: Math.max(2, Math.min(6, require('os').cpus().length - 2)) });
+  ear.removeAllListeners();
+  ear.on('utterance', audio => brain.onUtterance(audio));
+  ear.on('speech-start', () => jsend({ kind: 'hearing', on: true }));
+  ear.on('speech-end', () => jsend({ kind: 'hearing', on: false }));
+  ear.on('down', () => { if (settings.listen && !app.isQuitting) { setEarState({ state: 'error', message: 'Speech recognition stopped. Restarting…' }); setTimeout(startEar, 5000); } });
+  brain.attachEar(ear);
+  setEarState({ state: 'setup', message: 'Getting my ears ready…', progress: 0 });
+  try {
+    await ear.setup(p => setEarState({ state: 'setup', message: p.stage, progress: p.progress }));
+    setEarState({ state: 'ready' });
+    jlog('ears ready');
+  } catch (e) {
+    jlog('ear setup failed: ' + (e.stack || e.message));
+    setEarState({ state: 'error', message: 'My ears didn\'t start: ' + e.message });
+  }
+}
+function stopEar() { if (ear) ear.stop(); setEarState({ state: 'off' }); }
+function toggleListen(on) {
+  settings.listen = on; saveSettings(); send('settings', publicSettings());
+  if (on) startEar(); else stopEar();
+}
+let lastAudioAt = 0;
+ipcMain.on('ear-audio', (_e, frame, talking) => {
+  if (!ear || !ear.ready || !settings.listen) return;
+  if (talking) brain.heardHimself();
+  // frames arrive in bursts when the page is busy, so only a long silence from the mic counts as a break
+  const t = Date.now(), gap = t - lastAudioAt > 3000; lastAudioAt = t;
+  const f = frame instanceof Float32Array ? frame : new Float32Array(frame);
+  ear.feed(f, gap).catch(e => jlog('feed: ' + e.message));
+});
+ipcMain.handle('command', async (_e, text) => {
+  const out = await brain.command(text, 'chat');
+  return out.error ? { error: out.error, message: out.message, text: errorLine(out) } : { text: out.text };
+});
+ipcMain.on('confirm-answer', (_e, { id, yes }) => brain.answer(id, yes));
+ipcMain.on('spoke', (_e, text) => brain.spoke(String(text || '')));
+ipcMain.on('listen-now', () => listenNow());
+ipcMain.handle('ear-state', () => earState);
+function listenNow() {
+  if (earState.state === 'ready') brain.listenNow();
+  else if (!settings.listen) { showChat(); jsend({ kind: 'reply', text: 'My ears are off. Turn on "Listen for Alcom" in my tray menu.' }); }
+  else jsend({ kind: 'reply', text: earState.message || 'My ears aren\'t ready yet.' });
+}
+
 // ---------- start ----------
 app.whenReady().then(() => {
   loadSettings();
@@ -832,6 +927,10 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(full).toString());
   });
 
+  // the mic is only for Alcom's own page (mate://), never anything else
+  const { session } = require('electron');
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(perm === 'media' && String(details.requestingUrl || wc.getURL()).startsWith('mate://') && (!details.mediaTypes || details.mediaTypes.every(t => t === 'audio'))));
+  session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => perm === 'media' ? String(origin || '').startsWith('mate://') : true);
   createWindow();
 
   const icon = nativeImage.createFromPath(path.join(APP_DIR, 'assets', 'tray.png'));
@@ -853,9 +952,13 @@ app.whenReady().then(() => {
 
   globalShortcut.register('Control+Alt+A', toggleVisible);
   globalShortcut.register('Control+Alt+C', showChat);
+  globalShortcut.register('Control+Alt+Space', listenNow);
+  hands.start(jlog);
+  setTimeout(startEar, 6000);
+  if (process.env.ALCOM_TEST) Object.assign(global.__alcomTest, { brain, hands, ear: () => ear, earState: () => earState, startEar, lastExternal: v => (lastExternal = v) });
 });
 
 app.on('second-instance', showChat);
 app.on('before-quit', () => { app.isQuitting = true; });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (winHelper) winHelper.kill(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (winHelper) winHelper.kill(); if (ear) ear.stop(); hands.stop(); });
 app.on('window-all-closed', () => app.quit());

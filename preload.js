@@ -21,6 +21,12 @@ contextBridge.exposeInMainWorld('alcomBridge', {
   abyssal: () => ipcRenderer.invoke('abyssal'),
   chooseModel: () => ipcRenderer.invoke('choose-model'),
   chooseAbyssal: () => ipcRenderer.invoke('choose-abyssal'),
+  command: text => ipcRenderer.invoke('command', text),
+  confirmAnswer: (id, yes) => ipcRenderer.send('confirm-answer', { id, yes }),
+  earAudio: (frame, talking) => ipcRenderer.send('ear-audio', frame, !!talking),
+  earState: () => ipcRenderer.invoke('ear-state'),
+  listenNow: () => ipcRenderer.send('listen-now'),
+  spoke: text => ipcRenderer.send('spoke', text),
   onCmd: fn => ipcRenderer.on('cmd', (_e, c) => fn(c)),
   onWorkArea: fn => ipcRenderer.on('work-area', (_e, a) => fn(a)),
 });

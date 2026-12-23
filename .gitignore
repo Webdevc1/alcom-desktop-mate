@@ -8,3 +8,8 @@ logs/
 # the Kokoro voice model (92 MB) downloads itself the first time he speaks
 models/voice/*.onnx
 models/voice/*.part
+# his ears: whisper.cpp and its speech model download themselves the first time
+models/ear/whisper/
+models/ear/*.bin
+models/ear/*.zip
+models/ear/*.part
