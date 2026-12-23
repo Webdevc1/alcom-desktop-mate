@@ -240,7 +240,7 @@ function lev(a, b) {
 }
 // How whisper tends to spell each wake word when it mishears it.
 const SOUNDS_LIKE = {
-  jarvis: new Set(['jarvis', 'jarvas', 'jarviss', 'jervis', 'javis', 'jarves', 'jarvus', 'jarvys', 'jarvi', 'jarvie', 'charvis', 'jarvice', 'travis', 'jarvish', 'jarwis', 'garvis', 'jarviz', 'jaavis', 'jarbis']),
+  captain: new Set(['captain', 'captin', 'capten', 'captan', 'kaptain', 'kapitan', 'capitan', 'captian', 'capn', 'capin', 'captains', 'captainn', 'kepten', 'capton', 'cabtain']),
   alcom: new Set(['alcom', 'alcomb', 'alcome', 'alcoms', 'alcomm', 'alkom', 'alcon', 'alkon', 'alcam', 'alkam', 'alcum', 'alkum', 'alcohm', 'alcolm', 'elcom', 'alcorn',
     'alcombe', 'allcom', 'olcom', 'malcolm', 'malcom', 'malcon', 'algum', 'algom', 'algam', 'alcorm', 'alecom', 'alkhum', 'allcome', 'alcalm', 'alcohn', 'alcoma', 'arcom', 'olcum', 'alkhom']),
 };
@@ -251,16 +251,16 @@ function sounds(w, word) {
   if (w === word || SOUNDS_LIKE[word]?.has(w)) return true;
   return w.length >= 4 && word.length >= 4 && lev(w, word) <= (word.length >= 6 ? 1 : 1);
 }
-// Returns the rest of the sentence after the wake word ("Jarvis, open YouTube" -> "open YouTube"),
+// Returns the rest of the sentence after the wake word ("Captain, open YouTube" -> "open YouTube"),
 // or null if he wasn't called. names: the wake word, or a list of them.
-function wake(text, names = ['jarvis', 'alcom']) {
+function wake(text, names = ['captain', 'alcom']) {
   const list = (Array.isArray(names) ? names : [names]).map(cleanWord).filter(Boolean);
   const rawWords = String(text || '').replace(/-/g, ' ').split(/\s+/)
     .filter(t => /[a-z0-9]/i.test(t));
   const words = rawWords.map(t => t.toLowerCase().replace(/'s\b/g, '').replace(/[^a-z0-9]/g, ''));
   let i = 0;
   while (i < words.length && i < 2 && LEADS.has(words[i])) i++;
-  for (let k = i; k < Math.min(words.length, i + 2); k++) {
+  for (let k = i; k < Math.min(words.length, i + 1); k++) {     // the wake word has to come first
     const one = words[k], two = one + (words[k + 1] || '');
     for (const word of list) {
       let used = 0;

@@ -1,6 +1,6 @@
 # Alcom desktop mate
 
-Alcom lives on your taskbar. He hangs out, climbs your screen, runs focus sessions with you, and talks like a normal guy. Say **"Jarvis, ..."** and he does it on your PC, like a chill Jarvis.
+Alcom lives on your taskbar. He hangs out, climbs your screen, runs focus sessions with you, and talks like a normal guy. Say **"Captain, ..."** and he does it on your PC, like a chill assistant.
 
 ## Start him
 
@@ -28,9 +28,9 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 
 **Sleep:** leave him alone for 20 minutes and he dozes off. Poke him to wake him.
 
-## Jarvis mode: tell him what to do
+## Voice commands: tell him what to do
 
-Say **"Jarvis"** and then what you want, in one go ("Jarvis, open YouTube") or with a pause ("Jarvis." chime, "pause the music"). "Alcom" works too, but whisper often hears it as "Welcome", so Jarvis is the reliable one. You can pick another wake word in gear → Ears. Or press **`Ctrl+Alt+Space`** and just say it. Typing it in the chat works the same way.
+Say **"Captain"** and then what you want, in one go ("Captain, open YouTube") or with a pause ("Captain." chime, "pause the music"). "Alcom" works too, but whisper often hears it as "Welcome", so Captain is the reliable one. You can pick another wake word in gear → Ears. Or press **`Ctrl+Alt+Space`** and just say it. Typing it in the chat works the same way.
 
 | Say | He does |
 |---|---|
@@ -55,7 +55,7 @@ Say **"Jarvis"** and then what you want, in one go ("Jarvis, open YouTube") or w
 
 **How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with his wake word (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
 
-Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying his wake word always cuts him off. **Listen for "Jarvis"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
+Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying his wake word always cuts him off. **Listen for "Captain"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\commands.log`.
 
 Simple commands work without Ollama. Anything else uses your Ollama model (or Claude) with tools.
 
@@ -99,7 +99,7 @@ Open the game once each day so he sees that day's quests.
 ## Files
 
 - `ear.js`: the mic side in the main process (voice detector, whisper.cpp server, the "Alcom" check).
-- `brain.js`: Jarvis mode: quick commands, the language model with tools, "you sure?" and timers.
+- `brain.js`: Voice commands: quick commands, the language model with tools, "you sure?" and timers.
 - `hands.js` + `hands.ps1`: what he can do on Windows (apps, sites, media, volume, windows, typing, power, files, commands).
 - `renderer/ears.js`: mic capture in the page (16 kHz frames, the listening chime).
 - `models/ear/silero_vad_v5.onnx`: the voice detector, from Silero VAD (MIT license).
