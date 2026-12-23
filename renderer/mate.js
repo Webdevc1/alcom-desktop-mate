@@ -522,6 +522,7 @@ function showSettings(on) {
     $('adviceMin').value = settings.adviceMinutes || 8;
     $('museOn').checked = settings.speakMusings !== false;
     $('listenOn').checked = !!settings.listen;
+    $('wakeInput').value = settings.wakeWord || 'Jarvis';
     $('earModel').value = settings.earModel || 'base.en';
     if (!$('voiceSelect').options.length) for (const [id, label] of Object.entries(VOICE_NAMES)) { const o = document.createElement('option'); o.value = id; o.textContent = label; $('voiceSelect').appendChild(o); }
     $('voiceSelect').value = settings.ttsVoice || 'bm_george';
@@ -548,6 +549,7 @@ $('saveSettings').onclick = async () => {
     adviceMinutes: clamp(+$('adviceMin').value || 8, 3, 60),
     speakMusings: $('museOn').checked,
     listen: $('listenOn').checked,
+    wakeWord: ($('wakeInput').value.trim().split(/\s+/)[0] || 'Jarvis').replace(/[^A-Za-z]/g, '') || 'Jarvis',
     earModel: $('earModel').value,
     ttsVoice: $('voiceSelect').value,
     voiceEffect: $('effectSelect').value,
@@ -926,8 +928,9 @@ function greet() {
   }, 400);
 }
 
-// ---------- Jarvis mode: "Alcom, open YouTube" ----------
+// ---------- Jarvis mode: "Jarvis, open YouTube" ----------
 const ears = new Ears(bridge, () => !!(voice.speaking || voice.sources?.length));
+const wakeName = () => settings.wakeWord || 'Jarvis';
 let earStatus = 'off', listening = false, hearing = false, working = false, testMode = false;
 function earLight() {
   const cls = earStatus === 'error' ? 'error' : earStatus === 'setup' ? 'setup' : working ? 'thinking' : listening ? 'listening' : hearing ? 'hearing' : '';
@@ -941,13 +944,13 @@ async function onJarvis(m) {
       if (m.state === 'ready') {
         const ok = await ears.start();
         if (!ok) { earStatus = 'error'; say(`I can't use the mic: ${ears.error}. Check Windows privacy settings for the microphone.`, { expr: 'sad' }); }
-        else if (!state.earIntroDone) { state.earIntroDone = true; saveState(); setTimeout(() => say('Ears on. Say "Alcom" and then what you want, like "Alcom, open YouTube."', { expr: 'happy' }), 1500); }
+        else if (state.earIntroDone !== 'jarvis') { state.earIntroDone = 'jarvis'; saveState(); setTimeout(() => say(`Ears on. Say "${wakeName()}" and then what you want, like "${wakeName()}, open YouTube."`, { expr: 'happy' }), 1500); }
       } else if (m.state === 'off') ears.stop();
       else if (m.state === 'setup' && m.progress !== undefined && m.progress < 1 && !state.earDlNoted) { state.earDlNoted = true; saveState(); say('Give me a minute, I\'m downloading my ears. Only happens once.', { silent: true }); }
       else if (m.state === 'error' && m.message) console.warn(m.message);
       if ($('earHint') && m.state === 'setup') $('earHint').textContent = `${m.message}${m.progress !== undefined && m.progress < 1 ? ` ${Math.round(m.progress * 100)}%` : ''}`;
       if ($('earHint') && m.state === 'error') $('earHint').textContent = m.message;
-      if ($('earHint') && m.state === 'ready') $('earHint').textContent = 'Ears are on. Say "Alcom", then what you want. Or press Ctrl+Alt+Space and just say it. Nothing is recorded.';
+      if ($('earHint') && m.state === 'ready') $('earHint').textContent = `Ears are on. Say "${wakeName()}" (or "Alcom"), then what you want. Or press Ctrl+Alt+Space and just say it. Nothing is recorded.`;
       break;
     }
     case 'listening':

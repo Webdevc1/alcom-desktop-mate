@@ -1,6 +1,6 @@
 # Alcom desktop mate
 
-Alcom lives on your taskbar. He hangs out, climbs your screen, runs focus sessions with you, and talks like a normal guy. Say **"Alcom, ..."** and he does it on your PC, like a chill Jarvis.
+Alcom lives on your taskbar. He hangs out, climbs your screen, runs focus sessions with you, and talks like a normal guy. Say **"Jarvis, ..."** and he does it on your PC, like a chill Jarvis.
 
 ## Start him
 
@@ -30,7 +30,7 @@ To have him start with Windows: right-click the tray icon, then tick **Start wit
 
 ## Jarvis mode: tell him what to do
 
-Say **"Alcom"** and then what you want, in one go ("Alcom, open YouTube") or with a pause ("Alcom." chime, "pause the music"). Or press **`Ctrl+Alt+Space`** and just say it. Typing it in the chat works the same way.
+Say **"Jarvis"** and then what you want, in one go ("Jarvis, open YouTube") or with a pause ("Jarvis." chime, "pause the music"). "Alcom" works too, but whisper often hears it as "Welcome", so Jarvis is the reliable one. You can pick another wake word in gear → Ears. Or press **`Ctrl+Alt+Space`** and just say it. Typing it in the chat works the same way.
 
 | Say | He does |
 |---|---|
@@ -53,9 +53,9 @@ Say **"Alcom"** and then what you want, in one go ("Alcom, open YouTube") or wit
 
 **"You sure?"** Anything risky makes him ask first, and nothing happens until you say "yes" (or click **Do it**): running a command (you see the exact command), closing a window, restart, shut down, sign out, sleep, and opening a file that runs a program. "No", "nah", silence or **Nah** cancels it.
 
-**How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with "Alcom" (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
+**How it hears you:** all on this PC. Your mic goes to a small voice detector (Silero VAD) that finds when you're talking, then to **whisper.cpp** for the words. Nothing is recorded or saved; each sentence is turned into text and thrown away. He only reacts to sentences that start with his wake word (or the one right after `Ctrl+Alt+Space`). The first time, he downloads whisper.cpp (9 MB, from GitHub) and its English speech model (150 MB, from Hugging Face) into `models\ear`.
 
-Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying "Alcom" always cuts him off. **Listen for "Alcom"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
+Tray menu: **How much he talks on his own** (Normal, Less, or Only when I talk to him). Saying his wake word always cuts him off. **Listen for "Jarvis"** turns the mic off and on, and **Mic test** shows everything he hears, which helps if he keeps missing his name. Gear → **Ears** has a more accurate but slower speech model. What he does is logged in `logs\jarvis.log`.
 
 Simple commands work without Ollama. Anything else uses your Ollama model (or Claude) with tools.
 
