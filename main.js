@@ -13,6 +13,7 @@ const { spawn } = require('child_process');
 const { Ear } = require('./ear.js');
 const { createBrain, errorLine } = require('./brain.js');
 const hands = require('./hands.js');
+const light = require('./light.js');
 
 const APP_DIR = __dirname;
 const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
@@ -88,6 +89,8 @@ function loadSettings() {
   // he talks like a normal guy now, so drop the echoing "abyss" voice once (it can be turned back on in the gear)
   if (!settings.normalGuy) { if (settings.voiceEffect === 'abyss') settings.voiceEffect = 'none'; settings.normalGuy = true; saveSettings(); }
   if (!settings.smallEarV1) { if (settings.earModel === 'base.en') settings.earModel = 'small.en'; settings.smallEarV1 = true; saveSettings(); }
+  // keep the brain he already has: other apps install models too (the video transcriber adds one that only looks at pictures)
+  if (!settings.brainLockV1) { settings.ollamaModel = settings.ollamaModel || 'llama3.1:8b'; settings.brainLockV1 = true; saveSettings(); }
   if (!settings.captainV1) { if (!settings.wakeWord || /^jarvis$/i.test(settings.wakeWord)) settings.wakeWord = 'Captain'; settings.captainV1 = true; saveSettings(); }
   // he talked too much: fewer tips by default (once)
   if (!settings.talkLessV1) { if (!settings.adviceMinutes || settings.adviceMinutes < 20) settings.adviceMinutes = 20; settings.chatty = settings.chatty || 'less'; settings.talkLessV1 = true; saveSettings(); }
@@ -283,20 +286,21 @@ async function askOllama(messages, context) {
     const list = await ollamaModels();
     if (!list.ok) return { error: 'ollama-down' };
     if (!list.models.length) return { error: 'ollama-empty' };
-    model = list.models[0];
+    model = light.pickModel(list.models);
   }
+  if (light.resting) return { error: 'resting' };
   try {
     const res = await fetch(base + '/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(light.request({
         model, stream: false, keep_alive: '30m',
         options: { temperature: 0.8, num_predict: 500 },
         messages: [
           { role: 'system', content: ALCOM_SYSTEM + LOCAL_STYLE + (context ? `\n\nRight now:\n${context}` : '') + activityNote() },
           ...messages.slice(-16),
         ],
-      }),
+      })),
       signal: AbortSignal.timeout(180000),   // the first message loads the model into the GPU
     });
     const data = await res.json().catch(() => ({}));
@@ -366,7 +370,8 @@ function createWindow() {
   win.loadURL('mate://app/renderer/index.html');
   if (process.platform === 'win32') win.setAppDetails({ appId: TASKBAR_ID, appIconPath: path.join(APP_DIR, 'assets', 'app.ico'),
     relaunchCommand: `"${process.execPath}" "${APP_DIR}"`, relaunchDisplayName: 'Alcom' });
-  win.once('ready-to-show', () => win.showInactive());
+  win.once('ready-to-show', () => { if (light.now.hideAlcom) { hiddenForGame = true; mateState.visible = false; } else win.showInactive(); });
+  win.webContents.on('did-finish-load', () => setTimeout(sendLight, 1500));
   win.on('closed', () => { win = null; });
 
   const fit = () => {
@@ -513,20 +518,20 @@ At most 2 sentences and 45 words. No quotation marks, no emojis, no asterisks. N
 
 let lastAdvice = 0, lastNudge = 0;
 async function writeAdvice(reason) {
-  if (Date.now() < ollamaDownUntil) return null;
+  if (Date.now() < ollamaDownUntil || light.resting) return null;
   let model = settings.ollamaModel;
-  if (!model) { const l = await ollamaModels(); if (!l.ok || !l.models.length) return null; model = l.models[0]; }
+  if (!model) { const l = await ollamaModels(); if (!l.ok || !l.models.length) return null; model = light.pickModel(l.models); }
   try {
     const res = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(light.request({
         model, stream: false, keep_alive: '30m',
         options: { temperature: 0.7, num_predict: 110 },
         messages: [
           { role: 'system', content: ADVICE_STYLE + activityNote() + (lineContext ? `\n\nAlso:\n${lineContext}` : '') },
           { role: 'user', content: `Why you are speaking up now: ${reason}\nDo not repeat these recent lines:\n${recent.slice(-5).map(l => '- ' + l).join('\n')}\nAlcom's advice:` },
         ],
-      }),
+      })),
       signal: AbortSignal.timeout(45000),
     });
     if (!res.ok) return null;
@@ -554,6 +559,16 @@ function onSwitch(prev, cur) {
   }
 }
 // Every minute: is there something worth saying?
+// Autopilot leaves a line in say.json (the morning brief). He says it once, and only while it is fresh.
+let lastSaid = 0;
+function pollAutopilot() {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'autopilot', 'data', 'say.json'), 'utf8'));
+    if (!(m.at > lastSaid)) return;
+    lastSaid = m.at;
+    if (Date.now() - m.at < 10 * 60000) send('assistant', { kind: 'reply', text: String(m.text).slice(0, 600) });
+  } catch { }
+}
 function adviceTick() {
   if (settings.watchActivity === false || !current || current.kind === 'away' || idleSec > 120) return;
   if (settings.chatty === 'quiet' || Date.now() - lastOrderAt < 10 * 60000) return;     // quiet, or you're busy giving him orders
@@ -574,12 +589,14 @@ function toggleVisible() {
   if (!win) return;
   if (win.isVisible()) { win.hide(); mateState.visible = false; }
   else { win.showInactive(); mateState.visible = true; }
+  hiddenForGame = false;                 // you decided yourself, so the game mode leaves it alone
+  sendLight();
   refreshTray();
 }
 
 function showChat() {
   if (!win) return;
-  if (!win.isVisible()) { win.showInactive(); mateState.visible = true; }
+  if (!win.isVisible()) { win.showInactive(); mateState.visible = true; hiddenForGame = false; sendLight(); }
   win.focus();
   send('open-chat');
 }
@@ -745,26 +762,26 @@ function cleanLine(t) {
 }
 
 async function writeLine(kind, vars, context) {
-  if (!settings.liveLines || Date.now() < ollamaDownUntil || !EVENTS[kind]) return null;
+  if (!settings.liveLines || Date.now() < ollamaDownUntil || light.resting || !EVENTS[kind]) return null;
   let model = settings.ollamaModel;
   if (!model) {
     const list = await ollamaModels();
     if (!list.ok || !list.models.length) { ollamaDownUntil = Date.now() + 60000; return null; }
-    model = list.models[0];
+    model = light.pickModel(list.models);
   }
   const situation = fill(EVENTS[kind], vars);
   const avoid = recent.slice(-6).map(l => '- ' + l).join('\n');
   try {
     const res = await fetch(settings.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(light.request({
         model, stream: false, keep_alive: '30m',
         options: { temperature: 1.0, top_p: 0.95, num_predict: 70, repeat_penalty: 1.15 },
         messages: [
           { role: 'system', content: LINE_STYLE + (context ? `\n\nWhat you know right now:\n${context}` : '') + activityNote() },
           { role: 'user', content: `Situation: ${situation}${avoid ? `\nDo not repeat or closely copy these recent lines:\n${avoid}` : ''}\nAlcom's line:` },
         ],
-      }),
+      })),
       signal: AbortSignal.timeout(45000),
     });
     if (!res.ok) return null;
@@ -792,7 +809,7 @@ async function getLine(kind, vars, context, wait = true) {
 let refilling = false;
 function refillSoon() { setTimeout(refill, 1500); }
 async function refill() {
-  if (refilling || !settings.liveLines || !win || !win.isVisible()) return;
+  if (refilling || !settings.liveLines || !win || !win.isVisible() || light.now.mode === 'play') return;
   const kind = BANKED.slice().sort((a, b) => bank[a].length - bank[b].length)[0];
   if (bank[kind].length >= 2) return;
   refilling = true;
@@ -855,7 +872,7 @@ const jsend = payload => { if (['heard', 'listening', 'reply', 'confirm'].includ
 async function firstOllamaModel() {
   if (settings.ollamaModel) return settings.ollamaModel;
   const l = await ollamaModels();
-  return l.ok && l.models.length ? l.models[0] : null;
+  return l.ok && l.models.length ? light.pickModel(l.models) : null;
 }
 const brain = createBrain({
   settings: () => settings,
@@ -879,7 +896,8 @@ let ear = null, earState = { state: 'off' };
 function setEarState(st) { earState = st; jsend({ kind: 'ear', ...st }); refreshTray(); }
 async function startEar() {
   if (!settings.listen || ear?.ready || ear?._setup) return;
-  ear = ear || new Ear({ log: jlog, model: settings.earModel, threads: Math.max(2, Math.min(8, Math.floor(require('os').cpus().length / 2))) });
+  const easy = light.now.mode !== 'normal';      // you talk all the time while recording, so listening has to be cheap
+  ear = ear || new Ear({ log: jlog, model: settings.earModel, easy, threads: easy ? 2 : Math.max(2, Math.min(8, Math.floor(require('os').cpus().length / 2))) });
   ear.removeAllListeners();
   ear.on('utterance', audio => brain.onUtterance(audio));
   ear.on('speech-start', () => jsend({ kind: 'hearing', on: true }));
@@ -896,6 +914,18 @@ async function startEar() {
     setEarState({ state: 'error', message: 'My ears didn\'t start: ' + e.message });
   }
 }
+// ---------- light mode: make room for a game (see light.js) ----------
+let hiddenForGame = false;
+function sendLight() { send('light', { mode: light.now.mode, fps: light.now.fps, hidden: !!win && !win.isVisible() }); }
+light.on((next, before) => {
+  jlog(`light mode: ${before.mode} -> ${next.mode}${next.ai.gpu ? '' : next.ai.model ? `, thinking with ${next.ai.model} on the CPU` : ', AI resting'}`);
+  if (win && next.hideAlcom && !hiddenForGame && win.isVisible()) { win.hide(); hiddenForGame = true; mateState.visible = false; refreshTray(); }
+  if (win && !next.hideAlcom && hiddenForGame) { win.showInactive(); hiddenForGame = false; mateState.visible = true; refreshTray(); }
+  sendLight();
+  if ((next.mode === 'normal') !== (before.mode === 'normal') && ear && settings.listen) {      // other ears: small and cheap, or accurate
+    ear.removeAllListeners(); ear.stop(); ear = null; setTimeout(startEar, 500);
+  }
+});
 function stopEar() { if (ear) ear.stop(); setEarState({ state: 'off' }); }
 function toggleListen(on) {
   settings.listen = on; saveSettings(); send('settings', publicSettings());
@@ -927,6 +957,7 @@ function listenNow() {
 // ---------- start ----------
 app.whenReady().then(() => {
   loadSettings();
+  light.start();
 
   protocol.handle('mate', req => {
     const u = new URL(req.url);
@@ -952,6 +983,7 @@ app.whenReady().then(() => {
   pollAbyssal.day = localDate();
   try { const f = abyssalExportPath(); lastAbyssalStamp = f ? String(fs.statSync(f).mtimeMs) : ''; } catch { }
   setInterval(pollAbyssal, 15000);
+  setInterval(pollAutopilot, 5000);
 
   // load the voice model in the background so his first line isn't slow
   if (settings.voice) setTimeout(() => ttsCall({ type: 'init' }), 4000);

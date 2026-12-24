@@ -576,7 +576,7 @@ async function loadOllamaModels() {
   if (!r.ok) { hint.textContent = 'Ollama isn\'t running. Install it from ollama.com, then run  ollama pull llama3.1:8b  and press Refresh.'; return; }
   if (!r.models.length) { hint.textContent = 'Ollama is running but has no models. Run  ollama pull llama3.1:8b  in a terminal, then press Refresh.'; return; }
   for (const m of r.models) { const o = document.createElement('option'); o.value = o.textContent = m; sel.appendChild(o); }
-  sel.value = r.models.includes(settings.ollamaModel) ? settings.ollamaModel : r.models[0];
+  sel.value = r.models.includes(settings.ollamaModel) ? settings.ollamaModel : (r.models.find(m => /^llama3\.1/.test(m)) || r.models[0]);
   hint.textContent = `Ollama is running with ${r.models.length} model${r.models.length > 1 ? 's' : ''}. Free, and nothing leaves this PC.`;
 }
 $('brainSelect').onchange = showBrainBox;
@@ -818,7 +818,10 @@ function landOn(v) {
 }
 
 let last = performance.now();
+let light = { mode: 'normal', fps: 60, hidden: false };       // set by the keeper through main.js
 function frame(t) {
+  if (light.hidden) { last = t; voice.tick(); setTimeout(() => requestAnimationFrame(frame), 250); return; }   // not on screen: draw nothing
+  if (t - last < 1000 / light.fps - 3) { requestAnimationFrame(frame); return; }                                // draw only as often as needed
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   const [w, h] = size;
   const speed = 70 * (w / 200);
@@ -1028,6 +1031,13 @@ bridge.onCmd(async ({ type, payload }) => {
       if (me.mode === 'walk') { me.mode = 'idle'; me.plan = null; }
       if (!['fall', 'held', ...AIR].includes(me.mode)) { alcom.setFacing(0); oneShot('think', 2.5); }
       say(text, { expr: urgent ? 'breach' : 'focused', ms: clamp(4000 + text.length * 55, 6000, 16000) });
+      break;
+    }
+    case 'light': {
+      const sharp = payload.mode === 'normal';
+      light = { ...light, ...payload };
+      alcom.renderer.setPixelRatio(sharp ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+      applySize();
       break;
     }
     case 'settings': settings = payload; applySize(); updateDiveUI(); report(); if (!settings.walking && me.mode === 'walk') me.mode = 'idle'; break;

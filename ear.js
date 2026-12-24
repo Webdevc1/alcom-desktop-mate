@@ -65,10 +65,11 @@ function wav(samples) {
 }
 
 class Ear extends EventEmitter {
-  constructor({ log = () => { }, model = 'base.en', threads } = {}) {
+  constructor({ log = () => { }, model = 'base.en', threads, easy = false } = {}) {
     super();
     this.log = log; this.modelName = MODELS[model] ? model : 'base.en';
     this.threads = threads || 4;
+    this.easy = easy;       // game or recording mode: a small model and quick glances (see light.js)
     this.ready = false; this.server = null; this.vad = null;
     this.pending = new Float32Array(0);
     this.ctx = new Float32Array(CONTEXT);
@@ -105,7 +106,8 @@ class Ear extends EventEmitter {
         exe = findFile(BIN_DIR, 'whisper-server.exe');
         if (!exe) throw new Error('whisper-server.exe was not in the download');
       }
-      const m = MODELS[this.modelName];
+      const small = this.easy && fs.existsSync(path.join(DIR, MODELS['base.en'].file));
+      const m = MODELS[small ? 'base.en' : this.modelName];
       const modelFile = path.join(DIR, m.file);
       if (!fs.existsSync(modelFile)) {
         const label = `Downloading the speech model (${Math.round(m.size / 1e6)} MB, once)`;
@@ -209,13 +211,19 @@ class Ear extends EventEmitter {
   }
 
   // Speech -> text. prompt nudges whisper toward words it should expect (like "Alcom").
-  async transcribe(audio, prompt = '') {
+  // glance: only look at a short window. Enough to notice his name, about 18 times cheaper.
+  async transcribe(audio, prompt = '', { glance = false } = {}) {
     if (!this.ready) throw new Error('speech recognition is not ready');
     const form = new FormData();
     form.append('file', new Blob([wav(audio)], { type: 'audio/wav' }), 'speech.wav');
     form.append('response_format', 'json');
     form.append('temperature', '0');
     if (prompt) form.append('prompt', prompt);
+    if (this.easy) {
+      // whisper always works on 30 seconds, mostly silence. audio_ctx (50 per second) tells it how much is real.
+      form.append('audio_ctx', String(glance ? 256 : Math.min(1500, Math.max(768, Math.ceil(audio.length / RATE * 50) + 100))));
+      if (glance) form.append('temperature_inc', '0');     // one try, no second guesses
+    }
     const res = await fetch(this.base + '/inference', { method: 'POST', body: form, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error('whisper HTTP ' + res.status);
     const data = await res.json().catch(() => ({}));
@@ -282,4 +290,19 @@ function wakeAnywhere(text, names) {
   return null;
 }
 
-module.exports = { Ear, wake, wakeAnywhere, clean, MODELS, RATE };
+// Could this be his name? Generous on purpose: a wrong "maybe" only costs a proper second listen.
+function maybeWake(text, names = ['captain', 'alcom']) {
+  if (wake(text, names) !== null) return true;
+  const w = String(text || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean);
+  for (let k = 0; k < Math.min(3, w.length); k++) {
+    const one = w[k], two = one + (w[k + 1] || '');
+    for (const name of names.map(cleanWord)) {
+      const far = name.length >= 6 ? 3 : 2;
+      if (one.length >= 4 && lev(one, name) <= far) return true;
+      if (two.length >= 6 && lev(two, name) <= 3) return true;
+    }
+  }
+  return false;
+}
+
+module.exports = { Ear, wake, wakeAnywhere, maybeWake, clean, MODELS, RATE };
