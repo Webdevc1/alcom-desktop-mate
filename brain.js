@@ -2,7 +2,8 @@
 // asks "you sure?" before anything risky. Typed chat goes through the same path.
 
 const hands = require('./hands.js');
-const { wake, wakeAnywhere } = require('./ear.js');
+const { wake, wakeAnywhere, maybeWake } = require('./ear.js');
+const light = require('./light.js');
 
 const CONFIRM_MS = 25000, AWAKE_MS = 8000;
 const pickOne = a => a[Math.floor(Math.random() * a.length)];
@@ -274,11 +275,13 @@ ${o.contextText()}`;
 
   async function ollamaCall(messages, useTools) {
     const s = o.settings();
+    if (light.resting) return { error: 'resting' };
+    if (!light.now.ai.gpu) useTools = false;       // the small model chats fine but is not trusted with your PC
     const model = await o.ollamaModel();
     if (!model) return { error: 'ollama-down' };
     const res = await fetch(s.ollamaUrl.replace(/\/$/, '') + '/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model, stream: false, keep_alive: '30m', options: { temperature: 0.3, num_predict: 400 }, messages, ...(useTools ? { tools: hands.TOOLS } : {}) }),
+      body: JSON.stringify(light.request({ model, stream: false, keep_alive: '30m', options: { temperature: 0.3, num_predict: 400 }, messages, ...(useTools ? { tools: hands.TOOLS } : {}) })),
       signal: AbortSignal.timeout(120000),
     }).catch(e => ({ ok: false, status: 0, _err: e }));
     if (res._err) return { error: /ECONNREFUSED|fetch failed/i.test(res._err.message + (res._err.cause?.code || '')) ? 'ollama-down' : 'network', message: res._err.message };
@@ -426,7 +429,11 @@ ${o.contextText()}`;
       const awake = Date.now() < awakeUntil;
       const first = t => String(t || '').split(/\s+/).slice(0, 2).join(' ');
       let text;
-      if (!awake && !echo && secs > 4.5 && !s.earTest) {
+      if (ear.easy && !awake && !echo && !s.earTest) {
+        // recording or gaming: a cheap glance at the first two seconds of every sentence
+        const head = await ear.transcribe(audio.subarray(0, Math.round(16000 * 2.2)), `Hey ${Name}. ${Name}, pause the music.`, { glance: true });
+        if (!maybeWake(head, names)) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(head)}")`); return; }
+      } else if (!awake && !echo && secs > 4.5 && !s.earTest) {
         // he only answers to "Alcom ...", so check just the start of long sentences
         const head = await ear.transcribe(audio.subarray(0, 16000 * 3), `Hey ${Name}.`);
         if (findWake(head) === null) { o.log(`ignored ${secs.toFixed(1)}s of speech (no wake word; it started "${first(head)}")`); return; }
@@ -462,7 +469,8 @@ ${o.contextText()}`;
 }
 
 function errorLine(r) {
-  return r.error === 'ollama-down' ? 'I can\'t reach Ollama right now, so I can only do the simple stuff. Is it running?'
+  return r.error === 'resting' ? 'My big brain is off while you play, so I can only do the simple stuff.'
+    : r.error === 'ollama-down' ? 'I can\'t reach Ollama right now, so I can only do the simple stuff. Is it running?'
     : r.error === 'no-key' ? 'I need a Claude API key for that. Put one in the gear menu.'
       : r.error === 'bad-key' ? 'That Claude key got rejected.'
         : `Something broke: ${r.message || r.error}`;
