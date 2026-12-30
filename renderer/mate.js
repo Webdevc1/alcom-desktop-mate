@@ -534,11 +534,33 @@ function showSettings(on) {
     $('keyInput').placeholder = settings.hasKey ? 'Saved ✓ (paste a new one to replace)' : 'sk-ant-…';
     $('modelInput').value = settings.claudeModel || 'claude-sonnet-5-5';
     $('diveInput').value = settings.diveMinutes || 45;
+    $('gmailInput').value = settings.gmail || ''; $('cityInput').value = settings.city || '';
+    for (const [k, id] of Object.entries(SECRET_BOX)) { $(id).value = ''; $(id).dataset.empty ??= $(id).placeholder; $(id).placeholder = settings.has?.[k] ? 'Saved ✓ (paste a new one to replace)' : $(id).dataset.empty; }
+    showConnections();
     $('nagInput').value = settings.nagMinutes || 90;
     $('modelHint').textContent = modelInfo ? `Model: ${modelInfo.name} · animations: ${Object.keys(alcom.clips).join(', ') || 'none found'}` : 'Using the stand-in Alcom. Choose his Tripo .glb or its folder.';
   }
 }
+const SECRET_BOX = { gmail: 'secGmail', ical: 'secIcal', telegram: 'secTelegram', tavily: 'secTavily' };
+let connTimer = 0;
+async function showConnections() {
+  clearTimeout(connTimer); if (!bridge.connections || $('settingsView').classList.contains('hidden')) return;
+  const c = await bridge.connections(), p = c.phone, h = $('phoneHint'); h.dataset.empty ??= h.textContent;
+  h.textContent = p.state === 'pairing' ? `Open @${p.bot} in Telegram and type this code: ${p.code}` : p.state === 'on' ? 'Your phone is connected. Write to your bot like you talk to him.' : p.state === 'error' ? `Phone: ${p.why}.` : p.state === 'starting' ? 'Connecting to Telegram…' : h.dataset.empty;
+  $('phoneUnpair').classList.toggle('hidden', !p.paired);
+  $('icalHint').dataset.empty ??= $('icalHint').textContent;
+  $('icalHint').textContent = c.calendar.why ? `I can't read it: ${c.calendar.why}.` : c.calendar.linked ? 'Your Google Calendar is connected. He can read it, not change it.' : $('icalHint').dataset.empty;
+  connTimer = setTimeout(showConnections, 2000);
+}
+$('phoneUnpair').onclick = () => { bridge.phoneUnpair(); setTimeout(showConnections, 300); };
 $('saveSettings').onclick = async () => {
+  let secretSaved = false;
+  for (const [name, id] of Object.entries(SECRET_BOX)) {
+    const v = $(id).value.trim(); if (!v || !bridge.setSecret) continue;
+    const r = await bridge.setSecret(name, v === '-' ? '' : v); if (r.settings) settings = r.settings; $(id).value = '';
+    if (!r.ok) { say(r.why || 'I couldn\'t save that.', { expr: 'sad' }); return; }
+    if (v !== '-' && (name === 'telegram' || name === 'ical')) secretSaved = true;
+  }
   const key = $('keyInput').value.trim();
   if (key) settings = await bridge.setKey(key);
   settings = await bridge.saveSettings({
@@ -557,16 +579,28 @@ $('saveSettings').onclick = async () => {
     claudeModel: $('modelInput').value.trim() || 'claude-sonnet-5-5',
     diveMinutes: clamp(+$('diveInput').value || 45, 5, 180),
     nagMinutes: clamp(+$('nagInput').value || 90, 15, 600),
+    gmail: $('gmailInput').value.trim(),
+    city: $('cityInput').value.trim(),
   });
   updateDiveUI();
-  showSettings(false);
+  showSettings(secretSaved);              // stay here to show the phone code or a calendar problem
   addMsg('sys', key ? 'Key saved.' : 'Settings saved.');
   input.focus();
 };
 function showBrainBox() {
-  const ollama = $('brainSelect').value === 'ollama';
-  $('ollamaBox').classList.toggle('hidden', !ollama);
-  $('claudeBox').classList.toggle('hidden', ollama);
+  const which = $('brainSelect').value;
+  $('ollamaBox').classList.toggle('hidden', which !== 'ollama');
+  $('claudeBox').classList.toggle('hidden', which !== 'claude');
+  $('servellmHint').classList.toggle('hidden', which !== 'servellm');
+  if (which === 'servellm') showServeLLM();
+}
+async function showServeLLM() {
+  const s = bridge.servellmState ? await bridge.servellmState() : { state: 'off', model: 'qwen3-1.7b' };
+  $('servellmHint').textContent = s.state === 'ready' ? `Running with ${s.model}. It leaves the graphics card when a game starts.`
+    : s.state === 'starting' ? `Loading ${s.model}. This takes about half a minute.`
+    : s.state === 'failed' ? `${s.why}. Until then he thinks with Ollama.`
+    : s.model ? `Has ${s.model}. Press Save to start it.` : 'No chat model yet. Double-click exam\\brain-exam.bat once: it downloads one and tests it.';
+  if (s.state === 'starting') setTimeout(() => { if ($('brainSelect').value === 'servellm' && !$('settingsView').classList.contains('hidden')) showServeLLM(); }, 2000);
 }
 async function loadOllamaModels() {
   const sel = $('ollamaModel'), hint = $('ollamaHint');
@@ -985,17 +1019,18 @@ async function onAssistant(m) {
       else say(m.text, { expr: m.expr || 'happy' });
       break;
     case 'confirm': {
+      const doIt = m.word === 'delete' ? 'Delete it' : m.word === 'send' ? 'Send it' : m.word ? 'Really do it' : 'Do it';
       const yes = () => bridge.confirmAnswer(m.id, true), no = () => bridge.confirmAnswer(m.id, false);
       if (!chat.classList.contains('hidden')) {
         const el = addMsg('alcom', m.ask);
         el.dataset.confirm = m.id;
         if (m.detail) { const d = document.createElement('div'); d.className = 'detail'; d.textContent = m.detail; el.appendChild(d); }
         const b = document.createElement('div'); b.className = 'btns';
-        for (const [label, f, primary] of [['Do it', yes, true], ['Nah', no, false]]) { const x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (primary) x.className = 'primary'; x.onclick = () => { b.remove(); f(); }; b.appendChild(x); }
+        for (const [label, f, primary] of [[doIt, yes, true], ['Nah', no, false]]) { const x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (primary) x.className = 'primary'; x.onclick = () => { b.remove(); f(); }; b.appendChild(x); }
         el.appendChild(b); log.scrollTop = log.scrollHeight;
         if (settings.voice) speak(m.ask);
       } else {
-        say(m.ask, { expr: 'focused', detail: m.detail, holdMs: 26000, buttons: [{ label: 'Do it', primary: true, onClick: yes }, { label: 'Nah', onClick: no }] });
+        say(m.ask, { expr: 'focused', detail: m.detail, holdMs: 26000, buttons: [{ label: doIt, primary: true, onClick: yes }, { label: 'Nah', onClick: no }] });
       }
       break;
     }
@@ -1006,6 +1041,8 @@ async function onAssistant(m) {
       break;
     }
     case 'stop': voice.stop(); hideBubble(); break;
+    case 'hold': voice.hold(); break;          // you started talking
+    case 'go-on': voice.goOn(); break;         // but not to him
     case 'test': if (testMode || settings.earTest) say(m.text ? `I heard: ${m.text}` : 'I heard something, but no words.', { silent: true, ms: 6000 }); break;
     case 'test-mode': testMode = m.on; settings.earTest = m.on; if (m.on) say('Mic test on. Say anything and I\'ll show what I heard.', { silent: true }); break;
   }
@@ -1019,7 +1056,7 @@ bridge.onCmd(async ({ type, payload }) => {
     case 'assistant': onAssistant(payload || {}); break;
     case 'stop-dive': quitDive(); break;
     case 'open-chat': openChat(); break;
-    case 'open-settings': openChat(); showSettings(true); break;
+    case 'open-settings': openChat(); showSettings(true); if (payload?.at) setTimeout(() => $(payload.at)?.scrollIntoView(), 60); break;
     case 'summon': me.x = W - size[0]; me.y = H * 0.55; me.vx = 0; me.vy = 0; me.mode = 'fall'; me.surface = null; me.plan = null; break;
     case 'windows': onWindows(payload); break;
     case 'advice': {

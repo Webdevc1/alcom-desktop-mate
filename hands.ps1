@@ -93,6 +93,9 @@ public static class AlcomHands {
 }
 "@
 
+# reads a command without running it (risk.js decides with this)
+. (Join-Path $PSScriptRoot 'read-command.ps1')
+
 # ---------- what's playing (Windows media sessions: Chrome, Spotify, ...) ----------
 $script:mediaOk = $false
 try {
@@ -128,7 +131,7 @@ function PickSession($list, [string]$target) {
   return $list | Select-Object -First 1
 }
 
-function Reply($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 5)); [Console]::Out.Flush() }
+function Reply($obj) { [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 7)); [Console]::Out.Flush() }
 
 $keys = @{ play_pause = 0xB3; next = 0xB0; previous = 0xB1; stop = 0xB2; mute = 0xAD; vol_down = 0xAE; vol_up = 0xAF }
 
@@ -149,6 +152,17 @@ while ($true) {
       'volume_set' { [AlcomHands]::SetVolume([int]$a.level); if ([AlcomHands]::GetMute()) { [AlcomHands]::SetMute($false) }; $out.level = [AlcomHands]::GetVolume() }
       'volume_step' { $v = [AlcomHands]::GetVolume() + [int]$a.by; [AlcomHands]::SetVolume($v); if ([int]$a.by -gt 0 -and [AlcomHands]::GetMute()) { [AlcomHands]::SetMute($false) }; $out.level = [AlcomHands]::GetVolume() }
       'mute_set' { [AlcomHands]::SetMute([bool]$a.muted); $out.muted = [AlcomHands]::GetMute() }
+      'foreground' { $out.hwnd = [AlcomHands]::Foreground() }
+      'read_command' { $out.read = Read-Command ([string]$a.command) }
+      'exists' { $out.exists = Test-Path -LiteralPath ([string]$a.path) }
+      'recycle' {
+        # to the Recycle Bin, so it can always be put back
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        $f = [string]$a.path
+        if (Test-Path -LiteralPath $f -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($f, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+        else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+      }
+      'brightness_get' { $out.level = [int](Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness }
       'windows' { $out.windows = @([AlcomHands]::Windows([uint32]$a.skipPid)) }
       'window' {
         $h = [IntPtr][long]$a.hwnd

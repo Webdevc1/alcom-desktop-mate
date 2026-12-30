@@ -1,0 +1,93 @@
+# Orders about your own projects. Same format as orders.txt. Some are spelled the way whisper hears them.
+open raftkv | open_project raftkv | ok
+open raft k v | open_project raft | ok
+open Raft KV please | open_project raft | ok
+work on repo pilot | open_project pilot work | ok
+let's work on ServeLLM | open_project serve work | ok
+start serve llm | open_project start | ok
+start server LLM | open_project start | ok
+open the page reader | open_project page reader | ok
+launch the transcriber | open_project transcriber | ok
+open the video transcriber | open_project transcriber | ok
+open the push button | open_project push button | ok
+open the big red button | open_project red button | ok
+open the algo engine | open_project algo | ok
+open algo trading | open_project algo | ok
+open magic box | open_project magic box | ok
+open melvi | open_project melvi | ok
+start Melvin | open_project melvin | ok
+open the abyssal system | open_project abyssal | ok
+open solo leveling | open_project solo | ok
+open the undo button | open_project undo button | ok
+open the usage meter | open_project usage | ok
+open the keeper | open_project keeper | ok
+open your code | open_project code | ok
+show me raftkv | show_project raftkv | ok
+play chess | show_project chess | ok
+give me a demo of live docs | show_project live docs | ok
+show me the traffic lights | show_project traffic | ok
+run the raftkv demo | show_project raftkv | ok
+open raftkv on github | project_on_github raftkv | ok
+show me the repo pilot repo | project_on_github pilot | ok
+test raftkv | test_project raftkv | ok
+run the repopilot tests | test_project repopilot | ok
+run the tests for servellm | test_project servellm | ok
+test yourself | test_project yourself | ok
+how are my projects doing | check_projects | ok
+how's raftkv | check_projects raftkv | ok
+is repopilot broken | check_projects repopilot | ok
+are my tests passing | check_projects | ok
+what's broken | check_projects | ok
+what's not on github yet | check_projects github | ok
+what haven't I pushed | check_projects pushed | ok
+what needs me | what_needs_me | ok
+does anything need my attention | what_needs_me | ok
+why is my laptop so slow | why_slow | ok
+what's eating my memory | why_slow | ok
+sort my downloads | sort_files | ok
+clean up my downloads folder | sort_files | ok
+undo the sort | sort_files undo | ok
+put my files back | sort_files put | ok
+make an upload kit for my last video | make_upload_kit | ok
+get my latest video ready for youtube | make_upload_kit | ok
+what was my last video about | my_videos | ok
+summarize my last video | my_videos | ok
+when did I talk about minnows in my last video | my_videos minnows | ok
+find where I said captain in my videos | my_videos captain | ok
+read this page to me | read_aloud page | ok
+read this article out loud | read_aloud article | ok
+read what I copied | read_aloud copied | ok
+tell melvi to laugh | melvi laugh | ok
+make Melvie roast me | melvi roast | ok
+wake up melvi | melvi | ok
+tell melvi to say good night minnows | melvi good night minnows | ok
+ask melvi what he thinks about eve online | melvi what he thinks eve online | ok
+how much claude do I have left | claude_left | ok
+how much cloud do I have left | claude_left | ok
+when does my claude limit reset | claude_left | ok
+how's my strategy doing | strategy_report | ok
+what are the news scores today | strategy_report news | ok
+mail Priya that I can't come on Sunday and ask about next week | write_mail priya sunday next week | ok
+write an email to my professor that I'll be late | write_mail professor late | ok
+email papa I reached safely and tell mummy too | write_mail papa mummy | ok
+ask servellm what is the capital of India | ask_servellm capital india | ok
+what can you do | what_can_you_do | ok
+open melvi and the push button | open_project melvi + open_project push button | ok
+test raftkv then open youtube | test_project raftkv + open_website youtube | ok
+# the ones that already worked, from the other projects: mine must not take them over
+undo that | undo_last | ok
+start the night shift | night_start | ok
+quiz me | quiz_me | ok
+show me my quests | quests_left | ok
+transcribe my last recording tonight | night_add_newest transcribe | ok
+# normal orders that sound a bit like a project
+open google docs (m) | open_website docs | -
+open the calculator | open_app calculator | ok
+play some music | ? | -
+open mail | open_website mail | ok
+open claude | open_app claude | ok
+run stream setup | run_launcher_script stream setup | ok
+start coding mode | run_launcher_script coding | ok
+run checkup | run_launcher_script checkup | ok
+open my website | open_website website | ok
+read my clipboard (m) | clipboard read | -

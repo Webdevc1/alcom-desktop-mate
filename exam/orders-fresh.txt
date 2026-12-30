@@ -1,0 +1,33 @@
+# A second set, written after the rules, in other words than the first. First try: 28 of 30, both misses fixed since. (m) = needs the language model.
+could you open up chrome for me | open_app chrome | ok
+hey open calculator real quick | open_app calculator | ok
+open the snipping tool | open_app snipping tool | ok
+open gmail | open_website mail | ok
+take me to youtube (m) | open_website youtube | ok
+bring up spotify | window_control focus spotify | ok
+continue the music | media_control play | ok
+stop the music | media_control pause | ok
+play the next song | media_control next | ok
+what song is this | media_control status | ok
+volume to 15 | set_volume set 15 | ok
+put the volume at 80 percent | set_volume set 80 | ok
+lower the volume | set_volume down | ok
+louder | set_volume up | ok
+set brightness to 90 | set_brightness 90 | ok
+minimize everything | window_control show_desktop | ok
+close it | window_control close current | ask
+set a timer for 25 minutes for the pasta | set_timer 25 pasta | ok
+remind me in an hour to stretch | set_timer 60 stretch | ok
+write down that the raft test failed on seed 12 | save_note raft test failed seed 12 | ok
+google best laptop ram for a 4060 | search_web best laptop ram 4060 google | ok
+look up binary lifting on youtube | search_web binary lifting youtube | ok
+turn off the pc | power shutdown | ask
+lock my laptop | power lock | ok
+open notepad, calculator and paint | open_app notepad + open_app calculator + open_app paint | ok
+turn it up and skip this | set_volume up + media_control next | ok
+minimize this and switch to discord | window_control minimize current + window_control focus discord | ok
+unmute and set the volume to 25 | set_volume unmute + set_volume set 25 | ok
+open leetcode and set a timer for 40 minutes | open_website leetcode + set_timer 40 | ok
+start a focus session, then open vs code | focus_session start + open_app code | ok
+pause the music and remind me in 10 minutes to call dad and book tickets | media_control pause + set_timer 10 call dad and book tickets | ok
+search youtube for monster hunter wilds long sword guide (m) | search_web monster hunter wilds long sword youtube | ok

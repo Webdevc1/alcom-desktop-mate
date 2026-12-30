@@ -45,6 +45,7 @@
       <label>Who Alcom thinks with
         <select id="brainSelect">
           <option value="ollama">Ollama: free, runs on this PC</option>
+          <option value="servellm">ServeLLM: your own engine, on this PC</option>
           <option value="claude">Claude API: smartest, needs a key</option>
         </select>
       </label>
@@ -54,6 +55,7 @@
         </label>
         <p class="hint" id="ollamaHint"></p>
       </div>
+      <p class="hint hidden" id="servellmHint"></p>
       <div id="claudeBox">
       <label>API key
         <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
@@ -66,7 +68,7 @@
       <h3>Voice</h3>
       <label class="check"><input type="checkbox" id="voiceOn"> Speak out loud</label>
       <label class="check"><input type="checkbox" id="museOn"> Speak his idle thoughts too</label>
-      <label class="check"><input type="checkbox" id="liveOn"> Write fresh lines with Ollama (not the stock ones)</label>
+      <label class="check"><input type="checkbox" id="liveOn"> Write fresh lines himself (not the stock ones)</label>
       <div class="row">
         <label>Voice<select id="voiceSelect"></select></label>
         <label>Effect<select id="effectSelect">
@@ -93,6 +95,19 @@
       <label class="check"><input type="checkbox" id="adviceOn"> Watch what I'm doing and give advice</label>
       <div class="row"><label>Advice about every (min)<input id="adviceMin" type="number" min="3" max="60" step="1"></label></div>
       <p class="hint">He reads only the title of the window you're using (like "Two Sum - LeetCode") and how long you've been on it. It stays on this PC.</p>
+      <h3 id="connections">Connections</h3>
+      <p class="hint">All optional. Passwords and tokens are encrypted by Windows and stay on this PC. To remove one, type a single minus sign (-) and save.</p>
+      <label>Your Gmail address<input id="gmailInput" type="email" autocomplete="off" spellcheck="false" placeholder="you@gmail.com"></label>
+      <label>Gmail app password<input id="secGmail" type="password" autocomplete="off" spellcheck="false" placeholder="16 letters"></label>
+      <p class="hint">Not your normal password. Google makes you a separate one at myaccount.google.com/apppasswords (needs 2-step verification). It opens your whole mailbox, so delete it there if you stop using this. He only sends after "yes, send it".</p>
+      <label>Google Calendar, secret iCal address<input id="secIcal" type="password" autocomplete="off" spellcheck="false" placeholder="https://calendar.google.com/calendar/ical/…"></label>
+      <p class="hint" id="icalHint">Google Calendar on a computer: Settings, your calendar, "Secret address in iCal format". He can read it, not change it.</p>
+      <label>Phone: Telegram bot token<input id="secTelegram" type="password" autocomplete="off" spellcheck="false" placeholder="123456:ABC…"></label>
+      <p class="hint" id="phoneHint">In Telegram, write /newbot to @BotFather and paste the token here. Then type the code you get here to your bot.</p>
+      <div class="row btnrow"><button id="phoneUnpair" type="button" class="hidden">Disconnect this phone</button></div>
+      <label>Tavily key, for searching the whole web<input id="secTavily" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
+      <p class="hint">Without it he uses Wikipedia, Stack Overflow, news headlines and the weather service.</p>
+      <label>Your city, for the weather<input id="cityInput" type="text" spellcheck="false"></label>
       <h3>Dives</h3>
       <div class="row">
         <label>Dive length (min)<input id="diveInput" type="number" min="5" max="180" step="5"></label>

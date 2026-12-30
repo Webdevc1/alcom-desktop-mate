@@ -1,0 +1,48 @@
+# A second set, written after the patterns. First try: 30 of 47. The misses were added to alcom.json afterwards.
+can you open RepoPilot for me | open_project repopilot | ok
+fire up melvi | open_project melvi | ok
+bring up the launcher | open_project launcher | ok
+start the algo engine | open_project algo | ok
+open up live docs | open_project live docs | ok
+I want to work on raftkv | open_project raftkv | ok
+let's code smart signal | open_project smart signal | ok
+open the folder of raftkv | open_project raftkv | ok
+show me the code of the keeper | open_project keeper | ok
+open the chess game | open_project chess | ok
+let's play chess | show_project chess | ok
+can you run the tests on mini redis | test_project mini | ok
+check if raftkv is working | check_projects raftkv | ok
+does raftkv pass its tests | check_projects raftkv | ok
+did my tests pass | check_projects | ok
+did anything break | check_projects | ok
+did anything break last night | check_projects | ok
+which projects are broken | check_projects | ok
+how is servellm doing | check_projects | ok
+what's left to push | check_projects push | ok
+is everything on github | check_projects github | ok
+is there anything I need to do | what_needs_me | ok
+why's my laptop lagging | why_slow | ok
+why is everything so slow | why_slow | ok
+my laptop is slow | why_slow | ok
+organize my downloads | sort_files | ok
+put the files back where they were | sort_files | ok
+make me a youtube kit | make_upload_kit | ok
+what did I talk about in my last video | my_videos | ok
+when did I mention the bitcoin in my video | my_videos bitcoin | ok
+read this to me | read_aloud | ok
+read this page | read_aloud page | ok
+read the link I just copied | read_aloud copied | ok
+make melvi swim around me | melvi swim | ok
+melvi go to sleep | melvi sleep | ok
+melvi laugh | melvi laugh | ok
+hide melvi | melvi hide | ok
+how much of my claude limit is left | claude_left | ok
+how much claude usage is left | claude_left | ok
+am I close to my claude limit | claude_left | ok
+how did my strategy do | strategy_report | ok
+what does the news say about my stocks | strategy_report news | ok
+send a mail to Priya saying I'm on my way | write_mail priya | ok
+write a mail to papa that I landed | write_mail papa | ok
+draft an email for my professor about the midsem report | write_mail professor midsem | ok
+ask serve LLM who wrote hamlet | ask_servellm hamlet | ok
+what projects do you know | what_can_you_do | ok

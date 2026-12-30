@@ -86,11 +86,20 @@ export class Voice {
   }
 
   stop() {
-    this.token++;
+    this.token++; clearTimeout(this.holdTimer);
+    if (this.held) { this.held = false; this.ctx.resume(); }
     for (const s of this.sources) { try { s.stop(); } catch { } }
-    this.sources = [];
+    this.sources = []; this.endAt = 0;
     this.alcom.mouth = 0;
   }
+
+  // You started talking: silent at once, but he remembers where he was. goOn() picks it up again.
+  hold() {
+    if (!this.speaking || this.held) return;
+    this.held = true; this.ctx.suspend(); this.alcom.mouth = 0;
+    clearTimeout(this.holdTimer); this.holdTimer = setTimeout(() => this.goOn(), 17000);
+  }
+  goOn() { clearTimeout(this.holdTimer); if (!this.held) return; this.held = false; this.ctx.resume(); }
 
   get speaking() { return this.ctx && this.endAt > this.ctx.currentTime; }
 
@@ -129,7 +138,7 @@ export class Voice {
 
   // Called every frame: mouth opening follows loudness.
   tick() {
-    if (!this.analyser || !this.sources.length) { this.alcom.mouth = 0; return; }
+    if (!this.analyser || !this.sources.length || this.held) { this.alcom.mouth = 0; return; }
     this.analyser.getFloatTimeDomainData(this.level);
     let sum = 0; for (const x of this.level) sum += x * x;
     const rms = Math.sqrt(sum / this.level.length);

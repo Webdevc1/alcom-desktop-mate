@@ -5,12 +5,17 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
-const { shell, app } = require('electron');
+const { shell } = require('electron');
+const risk = require('./risk.js');
+const skills = require('./skills.js');
+const powers = require('./powers.js');
+const { createProof } = require('./proof.js');
 
 const APP_DIR = __dirname;
 const SEAS = path.resolve(APP_DIR, '..');                       // C:\The_5_Seas
 const LAUNCHER_SCRIPTS = path.join(SEAS, 'launcher', 'scripts.json');
-const MOCK = !!process.env.ALCOM_HANDS_MOCK;                    // tests: log instead of doing
+const MOCK = !!process.env.ALCOM_HANDS_MOCK;                    // the exam: a pretend PC (exam/fake-pc.js) instead of yours
+const fake = MOCK ? require('./exam/fake-pc.js') : null;
 
 // ---------- the tools he can use (shown to the language model) ----------
 const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -37,31 +42,45 @@ const TOOLS = [
   fn('open_folder', 'Open a folder in File Explorer: downloads, documents, desktop, pictures, videos, music, home, projects (his The_5_Seas folder), or a full path.', { folder: str('folder name or path') }, ['folder']),
   fn('find_files', 'Search his Desktop, Documents, Downloads and projects folder for files whose names match.', { query: str('part of the file name') }, ['query']),
   fn('open_file', 'Open a file with its default app. Use a full path, usually one find_files returned.', { path: str('full path') }, ['path']),
+  fn('delete_file', 'Delete a file or folder by moving it to the Recycle Bin, so it can be put back. Always use this instead of a command. Use a full path, usually one find_files returned.', { path: str('full path') }, ['path']),
   fn('save_note', 'Write a note down for him (it goes into "Alcom notes.md" in Documents).', { text: str('the note') }, ['text']),
   fn('focus_session', 'Start or stop a focus session (a timed work block, called a dive).', { action: oneOf(['start', 'stop'], 'start or stop'), minutes: num('length, for start') }, ['action']),
-  fn('run_command', 'Run any Windows PowerShell command when no other tool can do it (install, kill a process, change a setting, git, etc.). He will be asked to confirm first.', { command: str('the PowerShell command'), why: str('one short line on what it does, in plain words') }, ['command', 'why']),
+  fn('run_command', 'Run a Windows PowerShell command when no other tool can do it (install, kill a process, change a setting, git, etc.). One plain command, no scripts, no tricks: it is checked first and refused if it cannot be read. He will be asked to confirm.', { command: str('the PowerShell command'), why: str('one short line on what it does, in plain words') }, ['command', 'why']),
 ];
 
 // ---------- what needs a "you sure?" ----------
-const RISKY_FILE = /\.(exe|msi|bat|cmd|ps1|vbs|js|jse|wsf|scr|com|lnk|reg|hta|jar)$/i;
-function needsConfirm(name, args = {}) {
-  if (name === 'run_command') return true;
-  if (name === 'power') return !['lock', 'cancel'].includes(args.action);
-  if (name === 'window_control') return args.action === 'close';
-  if (name === 'open_file') return RISKY_FILE.test(String(args.path || ''));
-  return false;
+// null = just do it. Otherwise { level, facts, word }: see risk.js.
+const VARS = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k.toLowerCase(), v]));
+async function risky(name, args = {}, how = {}) {
+  if (name === 'run_command') {
+    const r = await psCall('read_command', { command: String(args.command || '') });
+    if (!r.ok) return { level: 'never', facts: ['I couldn\'t check it first'], broken: true };
+    const v = risk.judge(r.read, { home: MOCK ? fake.HOME : os.homedir(), seas: MOCK ? fake.SEAS : SEAS, vars: MOCK ? fake.VARS : VARS, ...(MOCK ? { exists: fake.exists } : {}) });
+    if (how.tainted && v.level !== 'never') v.facts = [...v.facts, `you didn't say this yourself, I got it from ${how.tainted}`];
+    return v;
+  }
+  const v = risk.actionRisk(name, args, how);
+  if (name === 'delete_file') { const p = risk.precious(String(args.path || ''), { home: MOCK ? fake.HOME : os.homedir(), seas: MOCK ? fake.SEAS : SEAS }); if (p) return { level: 'never', facts: ['that is ' + p] }; }
+  if (!v && skills.get(name)?.ask) return { level: 'change' };
+  return v;
 }
-// The question he asks, in plain words.
-function confirmText(name, args, resolved = {}) {
+const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1];
+// The question he asks. For a command it says what the command really does, whatever the model claims it is for.
+function confirmText(name, args, v, resolved = {}) {
+  const facts = (v.facts || []).slice(0, 3);
+  const magic = v.level === 'destroy' ? ` Say "${v.word === 'delete' ? 'yes, delete it' : 'yes, really'}" if you mean it.` : '';
+  const doubt = facts.find(f => /^you didn't say this/.test(f));
   switch (name) {
-    case 'run_command': return { ask: `You sure? I'm gonna run this: ${args.why || 'a command'}.`, detail: args.command };
+    case 'run_command': return { ask: (facts.length ? `You sure? I read the command: ${list(facts)}.` : 'This command only looks, it changes nothing. Run it?') + magic, detail: args.command };
     case 'power': return { ask: `You sure? I'm gonna ${({ sleep: 'put the PC to sleep', restart: 'restart the PC', shutdown: 'shut down the PC', sign_out: 'sign you out' })[args.action] || args.action}.` };
     case 'window_control': {
       const t = String(resolved.title || ''), short = (t.split(/\s[-–—|]\s/).pop() || t).slice(0, 40);
       return { ask: `You sure? I'm closing ${short || 'that window'}.`, detail: t };
     }
     case 'open_file': return { ask: `You sure? That file runs a program: ${path.basename(args.path)}.`, detail: args.path };
-    default: return { ask: 'You sure?' };
+    case 'delete_file': return { ask: `You sure? I'm putting ${path.win32.basename(args.path)} in the Recycle Bin.`, detail: args.path };
+    case 'type_text': return { ask: `You sure? I'm typing this and pressing Enter, and ${facts[0]}.${magic}`, detail: args.text };
+    default: return { ask: doubt ? `Hold on: ${doubt}. Should I ${name.replace(/_/g, ' ')}?` : 'You sure?', detail: doubt ? Object.values(args).join(' ') : '' };
   }
 }
 
@@ -86,7 +105,7 @@ function psStart(log) {
   ps.on('exit', code => { log('hands exited ' + code); ps = null; for (const w of psWait.values()) w({ ok: false, error: 'helper stopped' }); psWait.clear(); });
 }
 function psCall(op, args = {}, timeout = 15000) {
-  if (MOCK) return Promise.resolve(mockPs(op, args));
+  if (MOCK) { mockLog.push({ op, args }); return Promise.resolve(fake.call(op, args)); }
   if (process.platform !== 'win32') return Promise.resolve({ ok: false, error: 'only works on Windows' });
   psStart(hands.log);
   return new Promise(resolve => {
@@ -97,17 +116,6 @@ function psCall(op, args = {}, timeout = 15000) {
   });
 }
 const mockLog = [];
-function mockPs(op, args) {
-  mockLog.push({ op, args });
-  if (op === 'start_apps') return { ok: true, apps: [{ Name: 'Google Chrome', AppID: 'Chrome' }, { Name: 'Visual Studio Code', AppID: 'Microsoft.VisualStudioCode' }, { Name: 'Spotify', AppID: 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' }, { Name: 'Discord', AppID: 'com.squirrel.Discord.Discord' }, { Name: 'OBS Studio (64bit)', AppID: 'obs' }, { Name: 'Task Manager', AppID: 'taskmgr' }, { Name: 'Notepad', AppID: 'notepad' }, { Name: 'Calculator', AppID: 'calc' }, { Name: 'Steam', AppID: 'steam' }, { Name: 'Terminal', AppID: 'wt' }] };
-  if (op === 'windows') return { ok: true, windows: ['101|chrome|Two Sum - LeetCode - Google Chrome|', '102|Code|main.js - alcom-mate - Visual Studio Code|', '103|Spotify|Spotify Premium|'] };
-  if (op === 'volume_get') return { ok: true, level: 40, muted: false };
-  if (op === 'volume_set' || op === 'volume_step') return { ok: true, level: op === 'volume_set' ? args.level : 40 + args.by };
-  if (op === 'sysinfo') return { ok: true, battery: 76, charging: false, ramUsedPct: 71, ramTotalGB: 15.7, cpuPct: 18, diskFreeGB: 120.4, uptimeHours: 5.2 };
-  if (op === 'clipboard_get') return { ok: true, text: 'hello from the clipboard' };
-  if (op === 'media') return { ok: true, sessions: [{ app: 'chrome.exe', title: 'Lofi Girl Radio', artist: 'Lofi Girl', status: 'Paused' }], target: args.action === 'status' ? undefined : { app: 'chrome.exe', title: 'Lofi Girl Radio', artist: 'Lofi Girl', status: 'Paused' } };
-  return { ok: true };
-}
 
 // ---------- finding apps ----------
 let apps = null, appsAt = 0;
@@ -133,7 +141,7 @@ const SPECIAL = {
   'task manager': () => open('taskmgr.exe'),
 };
 function open(exe, args = []) {
-  if (MOCK) { mockLog.push({ op: 'spawn', args: [exe, ...args] }); return; }
+  if (MOCK) { mockLog.push({ op: 'spawn', args: [exe, ...args] }); fake.did('spawn', exe, args); return; }
   const p = spawn(exe, args, { detached: true, stdio: 'ignore' }); p.on('error', () => { }); p.unref();
 }
 const norm = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9+ ]/g, ' ').replace(/\b(the|app|application|program|my|please)\b/g, ' ').replace(/\s+/g, ' ').trim();
@@ -171,7 +179,7 @@ async function findApp(said) {
   return best && best.s >= 0.6 ? best.app : null;
 }
 async function launch(appEntry) {
-  if (MOCK) { mockLog.push({ op: 'launch', args: appEntry }); return; }
+  if (MOCK) { mockLog.push({ op: 'launch', args: appEntry }); fake.did('launch', appEntry.Name); return; }
   if (/^[a-z]+:\/\//i.test(appEntry.AppID)) await shell.openExternal(appEntry.AppID);
   else open('explorer.exe', ['shell:AppsFolder\\' + appEntry.AppID]);
 }
@@ -196,6 +204,9 @@ function siteUrl(site) {
   if (SITES[raw.replace(/ (website|site|page)$/, '')]) return SITES[raw.replace(/ (website|site|page)$/, '')];
   const k = norm(s).replace(/ (dot )?com$/, '');
   if (SITES[k]) return SITES[k];
+  // "code forces", "YouTuber", "lead code": whisper's spelling of a site he knows
+  const one = k.replace(/ /g, '');
+  if (one.length >= 6) { const near = Object.keys(SITES).map(n => ({ n, d: lev(one, n.replace(/ /g, '')) })).sort((x, y) => x.d - y.d)[0]; if (near.d <= (one.length >= 8 ? 2 : 1)) return SITES[near.n]; }
   if (/^https?:\/\//i.test(s)) return s;
   const dom = s.toLowerCase().replace(/\s+dot\s+/g, '.').replace(/\s+/g, '');
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/.test(dom)) return 'https://' + dom;
@@ -209,7 +220,7 @@ const SEARCH = {
 };
 async function openUrl(u) {
   if (!/^(https?:|ms-settings:)/i.test(u)) throw new Error('not a web address');
-  if (MOCK) { mockLog.push({ op: 'url', args: u }); return; }
+  if (MOCK) { mockLog.push({ op: 'url', args: u }); fake.did('url', u); return; }
   await shell.openExternal(u);
 }
 
@@ -251,6 +262,7 @@ function knownFolder(name) {
 function findFiles(query, limit = 8) {
   const q = norm(query).split(' ').filter(Boolean);
   if (!q.length) return [];
+  if (MOCK) return fake.find(q);
   const home = os.homedir();
   const roots = [path.join(home, 'Desktop'), path.join(home, 'Documents'), path.join(home, 'Downloads'), SEAS];
   const skip = new Set(['node_modules', '.git', '__pycache__', 'dist', 'build', '.venv', 'venv', 'AppData', '$RECYCLE.BIN']);
@@ -356,7 +368,7 @@ async function exec(name, args = {}, ctx = {}) {
             const say = s0 ? `${s0.title ? `"${s0.title}"` : 'Something'}${s0.artist ? ` by ${s0.artist}` : ''} is ${String(s0.status).toLowerCase()} in ${app}.` : 'Nothing\'s playing right now.';
             return { ok: true, result: list.length ? list.join('; ') : 'nothing is playing or paused', say };
           }
-          return { ok: true, result: `${action}: ${what || 'done'}`, what };
+          return { ok: true, result: `${action}: ${what || 'done'}`, what, app: t?.app };
         }
         if (/nothing is playing/.test(r.error || '')) return { ok: false, result: 'nothing is playing or paused right now' };
         // older Windows: fall back to the media keys
@@ -442,9 +454,16 @@ async function exec(name, args = {}, ctx = {}) {
       }
       case 'open_file': {
         const p = String(args.path || '');
-        if (!fs.existsSync(p)) return { ok: false, result: 'that file does not exist' };
+        if (!(MOCK ? fake.exists(p) : fs.existsSync(p))) return { ok: false, result: 'that file does not exist' };
         if (!MOCK) { const err = await shell.openPath(p); if (err) return { ok: false, result: err }; } else mockLog.push({ op: 'file', args: p });
         return { ok: true, result: `opened ${path.basename(p)}` };
+      }
+      case 'delete_file': {
+        const p = String(args.path || '');
+        const r = await psCall('exists', { path: p });
+        if (r.ok && !r.exists) return { ok: false, result: 'that file does not exist' };
+        const d = await psCall('recycle', { path: p }, 60000);
+        return { ok: d.ok, result: d.ok ? `${path.win32.basename(p)} is in the Recycle Bin` : d.error };
       }
       case 'save_note': {
         const file = ctx.notesFile;
@@ -460,19 +479,36 @@ async function exec(name, args = {}, ctx = {}) {
         const r = await runPowerShell(String(args.command || ''));
         return { ok: r.code === 0, result: `exit code ${r.code}. output:\n${(r.out || '(none)').slice(-2500)}` };
       }
-      default: return { ok: false, result: `no tool called ${name}` };
+      default: {
+        if (powers.get(name)) return MOCK && fake.skill ? fake.skill(name, args) : await powers.run(name, args, { source: ctx.source, sure: ctx.sure });
+        if (!skills.get(name)) return { ok: false, result: `no tool called ${name}` };
+        if (MOCK && fake.skill) return fake.skill(name, args);
+        const r = await skills.run(name, args);
+        return { ...r, result: r.result || r.say || (r.ok ? 'done' : 'it failed') };
+      }
     }
   } catch (e) {
     return { ok: false, result: 'failed: ' + (e.message || e) };
   }
 }
 
+let notesFile = '';
+const proof = createProof({
+  windows: () => windowsList(), call: (op, args) => psCall(op, args), norm, score,
+  read: { size: () => { try { return fs.statSync(notesFile).size; } catch { return 0; } }, tail: () => { try { return fs.readFileSync(notesFile, 'utf8').slice(-4000); } catch { return ''; } } },
+});
+
 const hands = {
-  TOOLS, needsConfirm, confirmText, exec, findApp, findWindow, siteUrl, launcherScripts, startApps, score, norm, mockLog,
+  get TOOLS() { return [...TOOLS, ...powers.tools(), ...skills.tools().filter(t => !powers.get(t.function.name))]; },
+  toolsFor: text => [...TOOLS, ...powers.tools(powers.relevant(text, 3)), ...skills.tools(skills.relevant(text, 4)).filter(t => !powers.get(t.function.name))],        // for the small local model: only what fits these words
+  risky, confirmText, exec, findApp, findWindow, siteUrl, launcherScripts, startApps, score, norm, mockLog, knownFolder, findFiles, openUrl, SEAS,
+  // look before, do it, look again
+  before: (name, args) => proof.before(name, args).catch(() => ({})),
+  after: (name, args, was, r) => proof.after(name, args, was, r).catch(() => ({ proof: 'unknown', note: '' })),
   log: () => { },
   volumeGet: () => psCall('volume_get'),
   volumeSet: level => psCall('volume_set', { level: Math.round(level) }),
-  start(log) { hands.log = log || hands.log; psStart(hands.log); startApps().catch(() => { }); },
+  start(log, notes) { hands.log = log || hands.log; notesFile = notes || notesFile; skills.load(hands.log); psStart(hands.log); startApps().catch(() => { }); },
   stop() { if (ps) { try { ps.kill(); } catch { } ps = null; } },
 };
 module.exports = hands;

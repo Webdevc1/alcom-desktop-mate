@@ -1,0 +1,66 @@
+# Memory, screen, web, calendar, mail and long jobs. Same format as orders.txt.
+remember that my exam is on the 2nd of january | remember exam january | ok
+remember my sister's name is Riya | remember sister riya | ok
+don't forget that I hate coriander | remember coriander | ok
+what do you remember about me | recall me | ok
+what do you remember about my sister | recall sister | ok
+forget that I hate coriander | forget coriander | ok
+what did I do yesterday | what_i_did yesterday | ok
+how was my week | what_i_did week | ok
+my city is Bengaluru | set_city bengaluru | ok
+what's the weather | look_up weather | ok
+what's the weather in Delhi tomorrow | look_up delhi tomorrow | ok
+will it rain today | look_up rain | ok
+look up how raft elects a leader | look_up raft leader | ok
+find out when GTA 6 comes out | look_up gta | ok
+who won the match yesterday | look_up won match | ok
+what's the latest news about monster hunter | look_up news monster | ok
+what's the price of 16 GB DDR5 RAM | look_up price ddr5 | ok
+who is the current prime minister of Japan | look_up japan | ok
+what's on my screen | look_at_screen | ok
+what's this error | look_at_screen error | ok
+what does this mean | look_at_screen mean | ok
+explain this code | look_at_screen code | ok
+look at my screen and tell me what's wrong | look_at_screen wrong | ok
+add dentist tomorrow at 5 pm | add_event dentist tomorrow | ok
+schedule a call with Riya and Sam on friday at 1 | add_event riya sam friday | ok
+I have an interview on 6 january at 10 am | add_event interview january | ok
+remind me tomorrow at 9 to submit the form | add_event submit form remind | ok
+remind me on monday to call the bank | add_event monday bank remind | ok
+remind me at 7 pm to call mom | add_event 7 pm mom remind | ok
+remind me in 20 minutes to drink water | set_timer 20 drink water | ok
+what's on today | whats_on today | ok
+what do I have tomorrow | whats_on tomorrow | ok
+what's on my calendar this week | whats_on week | ok
+am I free on friday | whats_on friday | ok
+when is my next event | whats_on next event | ok
+cancel the dentist appointment | cancel_event dentist | ok
+do I have any new mail | check_mail | ok
+check my email | check_mail | ok
+write a mail to Priya that I can't come on Sunday | write_mail priya sunday | ok
+research the best way to learn system design | start_job system design | ok
+write me a report on raft and paxos | start_job raft paxos | ok
+how's the job going | job_status | ok
+stop the job | stop_job | ok
+open the report | open_report | ok
+# the "next music" fix, and music that must keep working
+next music please | media_control next | ok
+next song | media_control next | ok
+change the song | media_control next | ok
+previous music | media_control previous | ok
+play the music | media_control play | ok
+play music | media_control play | ok
+play the next song | media_control next | ok
+# these must stay what they were
+search two sum on google | search_web two sum google | ok
+look up dijkstra on wikipedia | search_web dijkstra wikipedia | ok
+open mail | open_website mail | ok
+open calendar | open_website calendar | ok
+add volume | ? | -
+what's my battery | ? | -
+what's the news about my stocks | strategy_report news | ok
+read this page to me | read_aloud page | ok
+cancel the shutdown | power cancel | ok
+what's playing | media_control status | ok
+create a folder called test on my desktop | ? | -
+set the volume to 30 | set_volume 30 | ok
